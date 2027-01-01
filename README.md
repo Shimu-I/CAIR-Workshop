@@ -132,12 +132,14 @@ News about the whole workshop goes in **Notice board > Edit**.
 
 #### Opportunities
 
-1. Press **Add opportunity**. Fill in the link, type, deadline and funding.
+1. Press **Add opportunity**. Fill in the link, program, university, deadline and funding.
 2. Under **Professors, labs and universities**, link the entries it belongs to.
 3. Open the checklist and tick things off.
 4. Change **Status** as you go: Found, Preparing, Applied, Accepted, Rejected, Not for me.
 
 Open ones with the nearest deadline come first, then those without a date, then passed ones.
+
+The **University** and **Program** lists at the top narrow the page down. Use either one, or both together.
 
 #### Professors
 

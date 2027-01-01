@@ -43,9 +43,9 @@ const DEFAULT_PAGES = [
       long("requirements", "Requirements and funding"), checklist, long("notes", "My notes")] },
   { id: "opportunities", name: "Opportunities", one: "opportunity", about: "Internships, remote programs, funded PhDs and summer schools, nearest deadline first.", meta: ["host", "country", "funding"],
     defaults: { status: "Found", checklist: "- [ ] Check that I'm eligible\n- [ ] CV\n- [ ] Statement or cover letter" },
-    fields: [title("Opportunity"), url, links, { ...half("group", "Type"), options: ["PhD", "Internship", "Remote program", "Research assistant", "Summer school", "Workshop or event", "Scholarship", "Other"] },
+    fields: [title("Opportunity"), url, links, { ...half("group", "Program"), options: ["PhD", "Internship", "Remote program", "Research assistant", "Summer school", "Workshop or event", "Scholarship", "Other"] },
       { ...half("status", "Status"), options: ["Found", "Preparing", "Applied", "Accepted", "Rejected", "Not for me"] },
-      half("deadline", "Deadline", "", "date"), half("host", "Who runs it"), half("country", "Where"), half("funding", "Funding or cost"),
+      half("deadline", "Deadline", "", "date"), half("host", "University or organiser"), half("country", "Where"), half("funding", "Funding or cost"),
       related("Professors, labs and universities"), long("requirements", "Who can apply"), checklist, tags, long("notes", "My notes")] },
   { id: "professors", name: "Professors", one: "professor", about: "Who I want to work with, what I read, when I emailed and when to follow up.", meta: ["host", "country"],
     defaults: { status: "To read" },
@@ -580,7 +580,7 @@ function currentPlace(places) {
 
 function showPage() {
   const item = linkedItem();
-  if (item?.section === "professors" && !pickProfessors([item]).length) Object.assign(only, { country: "", host: "" });
+  if (item && pageById(item.section)) unpick(pageById(item.section), [item]);
   if (item) openIds.add(item.id);
   renderSections();
   window.scrollTo(0, 0);
@@ -609,25 +609,31 @@ function placePicker(places, place) {
   return el("label", { className: "place" }, "Country", pick);
 }
 
-// Professors can be narrowed down by country, by university, or by both.
-const only = { country: "", host: "" };
-const pickProfessors = (items) => items.filter((i) => Object.entries(only).every(([key, value]) => !value || i.data[key] === value));
-function professorPickers(all) {
-  const picker = (key, label, items, every) => {
+// Pages that can be narrowed down with two lists, which work alone or together. The second list follows the first.
+const PICKERS = {
+  professors: [["country", "Country", "All countries"], ["host", "University", "All universities"]],
+  opportunities: [["host", "University", "All universities"], ["group", "Program", "All programs"]],
+};
+const picked = { professors: {}, opportunities: {} };
+const pickedFrom = (section, items) => items.filter((i) => Object.entries(picked[section.id] || {}).every(([key, value]) => !value || i.data[key] === value));
+// Clears the choices when they would hide everything in items.
+const unpick = (section, items) => { if (PICKERS[section.id] && !pickedFrom(section, items).length) picked[section.id] = {}; };
+function pickerRow(section, all) {
+  const only = picked[section.id], [first, second] = PICKERS[section.id];
+  const picker = ([key, label, every], items) => {
     const names = [...new Set(items.map((i) => i.data[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const pick = el("select", { id: "only-" + key }, el("option", { value: "", textContent: `${every} (${items.length})` }),
       ...names.map((name) => el("option", { value: name, textContent: `${name} (${items.filter((i) => i.data[key] === name).length})` })));
-    pick.value = only[key];
+    pick.value = only[key] || "";
     pick.onchange = () => {
       only[key] = pick.value;
-      if (!pickProfessors(all).length) only.host = ""; // the chosen university is in another country
+      if (!pickedFrom(section, all).length) only[second[0]] = ""; // the second choice does not exist for the new first one
       renderSections();
       $(pick.id).focus();
     };
     return el("label", { className: "place" }, label, pick);
   };
-  return el("div", { className: "pickers" }, picker("country", "Country", all, "All countries"),
-    picker("host", "University", all.filter((i) => !only.country || i.data.country === only.country), "All universities"));
+  return el("div", { className: "pickers" }, picker(first, all), picker(second, all.filter((i) => !only[first[0]] || i.data[first[0]] === only[first[0]])));
 }
 
 function renderSection(section, shown, searching, places = [], place = null) {
@@ -636,13 +642,13 @@ function renderSection(section, shown, searching, places = [], place = null) {
     el(searching ? "h2" : "h1", { textContent: place ? `${section.name}: ${place.name}` : section.name }),
     searching || !section.about ? null : el("p", { textContent: section.about }),
     place ? placePicker(places, place) : null,
-    section.id === "professors" && !searching && shown.length ? professorPickers(shown) : null,
+    PICKERS[section.id] && !searching && shown.length ? pickerRow(section, shown) : null,
     el("div", { className: "head-actions" },
       section.id === "gallery" ? el("button", { className: "camera", textContent: "Take photo", onclick: () => pickPhotos(true) }) : null,
       section.id === "papers" && !searching ? el("button", { textContent: "Import Excel", onclick: pickSheet }) : null,
       el("button", { textContent: `Add ${section.id === "gallery" ? "photos" : section.one}`, onclick: () => openEditor(section) })));
   const node = el("div", { className: "sheet" }, searching ? head : null);
-  if (section.id === "professors" && !searching) shown = pickProfessors(shown);
+  if (!searching) shown = pickedFrom(section, shown);
   if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
   if (section.id === "workshop" && !searching) node.append(renderWorkshop());
   const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
@@ -688,7 +694,7 @@ function renderSections() {
     const all = state.items.filter((i) => i.section === section.id);
     const shown = sortItems(section, all.filter(matches));
     // A choice that no longer fits anyone, for example after an edit, is cleared.
-    if (section.id === "professors" && !pickProfessors(all).length) Object.assign(only, { country: "", host: "" });
+    unpick(section, all);
     const places = !searching && page === section.id ? placesOf(section) : [], place = places.length ? currentPlace(places) : null;
     menu.push(menuLink(section.id, section.name, section.id === "workshop" && !searching
       ? `${all.filter((i) => i.data.status === "Completed").length}/${all.length}` : shown.length));
@@ -945,7 +951,7 @@ async function save(event) {
       }
     }
     $("editor").close();
-    if (section.id === "professors" && !pickProfessors([{ data }]).length) Object.assign(only, { country: "", host: "" });
+    unpick(section, [{ data }]);
     await load();
     if (!settings && !$("search").value) { // show where it went
       const places = placesOf(section), mine = places.find((p) => p.name === countryOf({ data }));
