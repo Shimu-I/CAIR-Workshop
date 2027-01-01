@@ -1,13 +1,16 @@
 "use strict";
 
 // The pages the hub starts with. Changes made on the Customize page are saved in the database and win over these.
-// Keys with a special meaning: title, url, status, deadline, date, tags, group, number.
+// Keys with a special meaning: title, url, status, deadline, date, tags, group, number, priority.
 const title = (label) => ({ key: "title", label, required: true });
 const url = { key: "url", label: "Link", type: "url", hint: "https://…" };
 const links = { key: "links", label: "More links", type: "links", hint: "One per line, for example:\nhttps://github.com/name\nhttps://linkedin.com/in/name\nProject page https://example.com" };
 const tags = { key: "tags", label: "Tags", hint: "agents, prompt injection" };
 const long = (key, label, hint) => ({ key, label, hint, type: "textarea" });
 const half = (key, label, hint, type) => ({ key, label, hint, type, half: true });
+
+const priority = half("priority", "My priority", "1 comes first", "number");
+const group = (things) => half("group", "Group", `Groups ${things} on the page, in order of the number in front`);
 
 const DEFAULT_PAGES = [
   { id: "workshop", name: "CAIR workshop", one: "class", pdf: true, photos: true,
@@ -22,11 +25,11 @@ const DEFAULT_PAGES = [
       long("notes", "My notes"), { ...url, label: "Link to slides or recording" }] },
   { id: "labs", name: "Tech giant labs", one: "lab", layout: "tiles", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
     fields: [title("Lab name"), url, { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
-  { id: "groups", name: "Research labs", one: "research lab", photos: true, layout: "tiles", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "people", "focus"],
-    fields: [title("Lab or group name"), url, links, half("host", "University or organisation"), half("people", "People to follow"),
+  { id: "groups", name: "Research labs", one: "research lab", photos: true, layout: "tiles", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "country", "people", "focus"],
+    fields: [title("Lab or group name"), url, links, group("labs"), priority, half("country", "Country", "Adds it to that country in the left menu"), half("host", "University or organisation"), half("people", "People to follow"),
       { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
   { id: "universities", name: "Universities", one: "university", photos: true, about: "Where I might do higher studies, with programs, deadlines and status.", meta: ["program", "country", "people"],
-    fields: [title("University"), url, links, half("program", "Program I'm targeting"), half("country", "Country"),
+    fields: [title("University"), url, links, group("universities"), priority, { key: "ranking", label: "World ranking", hint: "QS 10, CSRankings 23" }, half("program", "Program I'm targeting"), half("country", "Country", "Adds it to that country in the left menu"),
       half("lab", "Lab I'm targeting"), half("people", "Professors I'm targeting"),
       { ...half("status", "Status"), options: ["Suggested", "Considering", "Preparing", "Applied", "Admitted", "Rejected"] },
       half("deadline", "Application deadline", "", "date"),
@@ -237,6 +240,11 @@ function renderItem(section, item) {
   const moreLinks = section.fields.filter((f) => f.type === "links").map((f) => linkRow(d[f.key]));
   const edit = el("button", { className: "plain", textContent: "Edit", onclick: () => openEditor(section, item) });
   edit.setAttribute("aria-label", `Edit ${d.title}`);
+  if (section.id === "workshop") {
+    const mark = el("button", { className: "plain", textContent: d.status === "Completed" ? "Undo completed" : "Mark completed", onclick: () => markClass(item, mark) });
+    mark.setAttribute("aria-label", `${mark.textContent}: ${d.title}`);
+    links.append(mark);
+  }
   links.append(edit);
 
   const facts = section.meta ? section.meta.map((k) => d[k]).filter(Boolean) : [];
@@ -265,7 +273,8 @@ function renderItem(section, item) {
     tagRow.append(el("button", { className: "plain tag", textContent: "#" + tag,
       onclick: () => { $("search").value = tag; renderSections(); window.scrollTo(0, 0); } }));
   }
-  const name = section.id === "workshop" && d.number ? `Class ${d.number}: ${d.title}` : d.title;
+  const name = section.id === "workshop" && d.number ? `Class ${d.number}: ${d.title}`
+    : ranked(section) && d.priority ? `${d.priority}. ${d.title}` : d.title;
   const heading = el("h3", {}, d.url ? external(d.url, name) : name);
   const tagList = tagRow.childNodes.length ? tagRow : null;
   const photos = item.photos.length ? photoStrip(item) : null;
@@ -278,6 +287,7 @@ function renderItem(section, item) {
       el("div", { className: "top" }, heading, cell([d.program, d.country].filter(Boolean).join(", ")),
         cell(d.deadline ? `Due ${showDate(d.deadline)}` : ""),
         d.status ? el("span", { className: `cell state ${stage}`, textContent: d.status }) : cell(""), links),
+      d.ranking ? el("p", { className: "meta", textContent: d.ranking }) : null,
       d.lab || d.people || extras.length ? el("p", { className: "meta", textContent: [d.lab && `Lab: ${d.lab}`, d.people && `Professors: ${d.people}`, ...extras].filter(Boolean).join(" · ") }) : null, ...moreLinks, tagList, photos, more);
   }
   const row = el("div", { className: "row" }, heading, links);
@@ -299,7 +309,41 @@ const classes = () => state.items.filter((i) => i.section === "workshop" && page
   .sort((a, b) => (a.data.number || 999) - (b.data.number || 999) || a.id - b.id);
 const nextClass = () => classes().find((c) => c.data.status !== "Completed");
 
-// The climb and the notice board at the top of the workshop section.
+// One step per class. A step that was just completed fills up; the others are drawn as they are.
+let stepsSeen = null;
+function progressBar(all) {
+  const done = all.filter((c) => c.data.status === "Completed"), next = nextClass();
+  const bar = el("div", { className: "steps" }, ...all.map((c) => {
+    const step = el("a", { href: `#item-${c.id}`, title: `Class ${c.data.number || ""}: ${c.data.title} (${c === next ? "next" : c.data.status || "Upcoming"})`,
+      className: c.data.status === "Completed" ? "done" : c === next ? "next" : "" }, el("i"));
+    step.setAttribute("aria-label", step.title);
+    if (stepsSeen && done.includes(c) && !stepsSeen.has(c.id) && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      step.firstChild.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: 700, easing: "ease-out" });
+    }
+    return step;
+  }));
+  stepsSeen = new Set(done.map((c) => c.id));
+  const percent = all.length ? Math.round(done.length / all.length * 100) : 0;
+  return el("div", { className: "progress-bar" },
+    el("div", { className: "row" }, el("h3", { textContent: `${done.length} of ${all.length} classes completed` }), el("span", { textContent: `${percent}%` })),
+    bar,
+    el("p", { className: "meta", textContent: next ? `Next: class ${next.data.number || ""}, ${next.data.title}${next.data.date ? `, ${showDate(next.data.date)}` : ""}` : all.length ? "All classes completed." : "" }));
+}
+
+async function markClass(item, button) {
+  const before = item.data.status;
+  button.disabled = true;
+  item.data.status = before === "Completed" ? "Upcoming" : "Completed";
+  try {
+    await api("PUT", `/api/items/${item.id}`, { data: item.data });
+  } catch (error) {
+    item.data.status = before;
+    toast(error.message);
+  }
+  render();
+}
+
+// The progress bar, the climb and the notice board at the top of the workshop section.
 function renderWorkshop() {
   const all = classes(), done = all.filter((c) => c.data.status === "Completed").length;
   const art = Voxels.climb(all.map((c) => c.data.status === "Completed"), all.indexOf(nextClass()));
@@ -308,28 +352,49 @@ function renderWorkshop() {
   const board = el("div", { className: "prose", innerHTML: markdown(state.workshop_notice || "No notices right now.") });
   for (const box of board.querySelectorAll("input")) box.disabled = true;
   return el("div", { className: "workshop-top" },
-    el("div", { className: "climb" }, all.length ? art : null, el("p", { textContent: `${done} of ${all.length} classes completed` })),
+    all.length ? progressBar(all) : null,
+    el("div", { className: "climb" }, all.length ? art : null),
     el("div", { className: "board" },
       el("div", { className: "row" }, el("h3", { textContent: "Notice board" }),
         el("button", { className: "plain", textContent: "Edit", ariaLabel: "Edit notice board", onclick: () => openEditor("notices") })),
       board));
 }
 
+const ranked = (section) => section.id === "universities" || section.id === "groups";
 function sortItems(section, items) {
   if (section.id === "workshop") return classes().filter((c) => items.includes(c));
   if (section.id === "gallery") return sortPhotos(items);
   if (section.layout === "posts") return items.sort((a, b) => itemDate(b).localeCompare(itemDate(a)) || b.id - a.id);
-  if (section.id === "universities") {
-    return items.sort((a, b) => (a.data.deadline || "9999").localeCompare(b.data.deadline || "9999") || a.data.title.localeCompare(b.data.title));
+  if (ranked(section)) {
+    return items.sort((a, b) => (Number(a.data.priority) || Infinity) - (Number(b.data.priority) || Infinity) || (a.data.deadline || "9999").localeCompare(b.data.deadline || "9999") || a.data.title.localeCompare(b.data.title));
   }
   return items.sort((a, b) => a.data.title.localeCompare(b.data.title));
 }
 
 // Each menu item is a page. The address is #papers for a page, or #item-12 for one entry on its page.
+// Universities and research labs are also split by country: #universities shows the top 12, #universities/Canada one country.
 const linkedItem = () => state.items.find((i) => location.hash === `#item-${i.id}`);
 function currentPage() {
-  const id = linkedItem()?.section || location.hash.slice(1);
+  const id = linkedItem()?.section || location.hash.slice(1).split("/")[0];
   return pageById(id) || id === "customize" ? id : "home";
+}
+
+const TOP = 12;
+const ALL = "All", NO_COUNTRY = "No country";
+const countryOf = (item) => item.data.country || NO_COUNTRY;
+function placesOf(section) {
+  const items = state.items.filter((i) => i.section === section.id);
+  if (!ranked(section) || !items.some((i) => i.data.country)) return [];
+  const top = items.filter((i) => Number(i.data.priority) > 0 && Number(i.data.priority) <= TOP);
+  const names = [...new Set(items.map(countryOf))].sort((a, b) => (a === NO_COUNTRY) - (b === NO_COUNTRY) || a.localeCompare(b));
+  return [...(top.length ? [{ name: `Top ${TOP}`, hash: section.id, items: top }] : []),
+    ...names.map((name) => ({ name, hash: `${section.id}/${encodeURIComponent(name)}`, items: items.filter((i) => countryOf(i) === name) })),
+    { name: ALL, hash: `${section.id}/${ALL}`, items }];
+}
+function currentPlace(places) {
+  const item = linkedItem();
+  if (item) return places.find((p) => p.name === countryOf(item));
+  return places.find((p) => p.hash === location.hash.slice(1)) || places[0];
 }
 
 function showPage() {
@@ -356,11 +421,19 @@ function renderHome() {
     el("span", { textContent: sectionFact(section, state.items.filter((i) => i.section === section.id)) }))));
 }
 
-function renderSection(section, shown, searching) {
+// The same choice as in the left menu, for when the menu is closed.
+function placePicker(places, place) {
+  const pick = el("select", { onchange: () => { location.hash = pick.value; } },
+    ...places.map((p) => el("option", { value: p.hash, textContent: `${p.name} (${p.items.length})`, selected: p === place })));
+  return el("label", { className: "place" }, "Show", pick);
+}
+
+function renderSection(section, shown, searching, places = [], place = null) {
   // On its own page the heading sits on the artwork; everything else goes on a solid sheet.
   const head = el("div", { className: "section-head" },
-    el(searching ? "h2" : "h1", { textContent: section.name }),
+    el(searching ? "h2" : "h1", { textContent: place ? `${section.name}: ${place.name}` : section.name }),
     searching || !section.about ? null : el("p", { textContent: section.about }),
+    place ? placePicker(places, place) : null,
     el("div", { className: "head-actions" },
       section.id === "gallery" ? el("button", { className: "camera", textContent: "Take photo", onclick: () => pickPhotos(true) }) : null,
       section.id === "papers" && !searching ? el("button", { textContent: "Import Excel", onclick: pickSheet }) : null,
@@ -374,11 +447,20 @@ function renderSection(section, shown, searching) {
     const key = section.id === "gallery" ? photoMonth(item) : grouped ? item.data.group || grouped : "";
     groups.set(key, [...(groups.get(key) || []), item]);
   }
-  for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
     const list = el("div", { className: "items" }, ...items.map((i) => renderItem(section, i)));
     node.append(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
   }
   return el("section", { id: section.id, className: `${section.id} ${section.layout || ""}` }, searching ? null : head, node);
+}
+
+// A short fade when another page opens. It does not run while typing in the search box or after saving.
+let shownPage = "";
+function fadeIn() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const node of [$("sections"), $("top")]) {
+    node.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: 380, easing: "ease-out" });
+  }
 }
 
 // Draws the menu and the current page, or results from every page while searching.
@@ -396,18 +478,28 @@ function renderSections() {
     return link;
   };
   const menu = [menuLink("home", "Home")], nodes = [];
+  let view = page;
   for (const section of SECTIONS) {
     const all = state.items.filter((i) => i.section === section.id);
     const shown = sortItems(section, all.filter(matches));
+    const places = !searching && page === section.id ? placesOf(section) : [], place = places.length ? currentPlace(places) : null;
     menu.push(menuLink(section.id, section.name, section.id === "workshop" && !searching
       ? `${all.filter((i) => i.data.status === "Completed").length}/${all.length}` : shown.length));
-    if (searching ? shown.length : page === section.id) nodes.push(renderSection(section, shown, searching));
+    for (const p of places) {
+      const link = el("a", { className: "sub", href: "#" + p.hash }, p.name, el("span", { textContent: p.items.length }));
+      if (p === place) link.setAttribute("aria-current", "true");
+      menu.push(link);
+    }
+    if (place) view += "/" + place.name;
+    if (searching ? shown.length : page === section.id) nodes.push(renderSection(section, place ? shown.filter((i) => place.items.includes(i)) : shown, searching, places, place));
   }
   if (page === "home") nodes.push(renderHome());
   if (page === "customize") nodes.push(renderCustomize());
   if (!nodes.length) nodes.push(el("p", { className: "empty", textContent: "No matches. Try a different word." }));
   $("nav").replaceChildren(...menu);
   $("sections").replaceChildren(...nodes);
+  if (shownPage && shownPage !== view && !searching && shownPage !== "search") fadeIn();
+  shownPage = view;
   $("top").hidden = page !== "home";
   document.body.classList.toggle("inner", page !== "home");
   const current = SECTIONS.find((s) => s.id === page);
@@ -661,7 +753,11 @@ async function save(event) {
     }
     $("editor").close();
     await load();
-    if (!settings && !$("search").value && currentPage() !== section.id) location.hash = section.id; // show where it went
+    if (!settings && !$("search").value) { // show where it went
+      const places = placesOf(section), mine = places.find((p) => p.name === countryOf({ data }));
+      if (currentPage() !== section.id) location.hash = mine?.hash || section.id;
+      else if (mine && !currentPlace(places).items.some((i) => i.data.title === data.title)) location.hash = mine.hash;
+    }
     toast("Saved.");
   } catch (error) {
     editorError(error.status === 401 ? "You were signed out. Sign in from another tab, then save again here." : error.message);
