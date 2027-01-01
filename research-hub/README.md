@@ -5,31 +5,31 @@ It needs Python 3 on Linux or macOS and nothing else.
 
 ## Start
 
-```bash
-python3 hub.py
-```
-
-The first start asks you to choose a password. Then open http://127.0.0.1:8700.
-
-To change the password and sign out every device:
+Run this once. It asks for your email and a password, then keeps the hub running in the background:
 
 ```bash
-python3 hub.py set-password
+python3 hub.py install
 ```
+
+It starts with your computer, so you never run it again. Open http://127.0.0.1:8700.
+
+To change the email or password and sign out every device, run `python3 hub.py set-login`.
+On a computer without systemd (macOS), use `python3 hub.py` and keep the window open.
 
 ## Open it from anywhere
 
-Leave the hub running and, in a second terminal, run:
+Your computer must be on, awake and online, because the site and its data live there.
+
+**A permanent address (recommended).** Install [Tailscale](https://tailscale.com/download), sign in, then run once:
 
 ```bash
-bash share.sh
+sudo tailscale funnel --bg 8700
 ```
 
-It prints an `https://….trycloudflare.com` address. It uses `cloudflared` if installed, otherwise Docker.
+It prints an `https://….ts.net` address that stays the same and comes back after a restart.
 
-- Your computer must be on, awake and online.
-- The address changes each time you run it. For a permanent one, use a named Cloudflare Tunnel (needs a domain) or Tailscale Funnel (free, fixed address).
-- Traffic passes through Cloudflare. Files stay on your computer.
+**A quick temporary link.** `bash share.sh` prints a `trycloudflare.com` address that lasts until you close it.
+It uses `cloudflared` if installed, otherwise Docker.
 
 ## Your data
 
@@ -39,4 +39,8 @@ To back up, stop the hub and copy `data/`.
 Deleting an entry hides it and offers Undo; it stays in the database, along with its PDF.
 
 `seed.json` is the starter content, loaded once when the database is first created.
-To add a field to a form, add a line to `SECTIONS` in `static/app.js`.
+
+## Change the site itself
+
+Open **Customize** in the menu to add, rename, reorder or delete pages, choose the boxes in each form, edit the home
+page, swap the background picture, and restore anything you deleted. No code needed.

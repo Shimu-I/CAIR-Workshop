@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Research Hub: a one-page, self-hosted research CMS. Python standard library only.
 
-  python3 hub.py                start on http://127.0.0.1:8700 (asks for a password the first time)
-  python3 hub.py set-password   change the password and sign out every device
+  python3 hub.py install     set the sign-in and keep the hub running in the background from now on (Linux)
+  python3 hub.py             run it in this window instead, on http://127.0.0.1:8700
+  python3 hub.py set-login   change the email or password and sign out every device
+  python3 hub.py uninstall   stop running in the background (your data stays)
 """
 import getpass
 import hashlib
@@ -13,6 +15,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -26,14 +29,16 @@ DATA = Path(os.environ.get("HUB_DATA", ROOT / "data"))
 PORT = int(os.environ.get("HUB_PORT", "8700"))
 PDFS = DATA / "pdfs"
 PHOTOS = DATA / "photos"
-SECTIONS = {"workshop", "labs", "groups", "universities", "papers", "notes", "thoughts"}
-SESSION_SECONDS = 30 * 86400
+BACKGROUND = DATA / "background.jpg"  # replaces static/hero.webp when present
+BUILT_IN = {"workshop", "labs", "groups", "universities", "papers", "notes", "thoughts"}
+SESSION_SECONDS = 90 * 86400
 MAX_JSON = 2 * 1024 * 1024
 MAX_PHOTO = 15 * 1024 * 1024
 MAX_PDF = 95 * 1024 * 1024  # Cloudflare's free tunnel rejects bodies over 100 MB
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/customize.js": ("customize.js", "text/javascript; charset=utf-8"),
     "/voxels.js": ("voxels.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/hero.webp": ("hero.webp", "image/webp"),
@@ -44,6 +49,9 @@ SETTINGS = {
     "eyebrow": "Learning. Building. Improving.",
     "headline": "Building Big Ideas from *Small Boxes*",
     "intro": "Exploring LLM agents and agent safety, one tiny block at a time.",
+    "button1_label": "Open literature review →", "button1_page": "papers",
+    "button2_label": "Write a thought", "button2_page": "thoughts",
+    "menu_page": "papers",
     "workshop_notice": "- Be on time. The door closes at the start.\n"
                        "- Missing one class without a valid reason means a permanent ban from CAIR classes. "
                        "With a valid reason I leave this batch and can apply again.\n"
@@ -135,7 +143,7 @@ def clean_fields(raw):
         raise HttpError(400, "Invalid entry.")
     data = {}
     for key, value in raw.items():
-        if not re.fullmatch(r"[a-z_]{1,30}", key) or not isinstance(value, str):
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", key) or not isinstance(value, str):
             raise HttpError(400, "Invalid field.")
         if value.strip():
             data[key] = value.strip()
@@ -144,6 +152,56 @@ def clean_fields(raw):
     if "url" in data and not re.match(r"https?://[^\s]+$", data["url"], re.I):
         raise HttpError(400, "Links must start with http:// or https://")
     return data
+
+
+def clean_pages(raw):
+    """Check the page list from the Customize page and keep only the parts we know."""
+    def text(value, limit=300):
+        if not isinstance(value, str) or len(value) > limit:
+            raise HttpError(400, "Some text is missing or too long.")
+        return value.strip()
+
+    def key(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", value):
+            raise HttpError(400, "Invalid page.")
+        return value
+
+    if not isinstance(raw, list) or len(raw) > 100:
+        raise HttpError(400, "Invalid page list.")
+    pages = []
+    for page in raw:
+        if not isinstance(page, dict) or not isinstance(page.get("fields"), list) or len(page["fields"]) > 60:
+            raise HttpError(400, "Invalid page.")
+        fields = []
+        for field in page["fields"]:
+            if not isinstance(field, dict):
+                raise HttpError(400, "Invalid box.")
+            clean = {"key": key(field.get("key")), "label": text(field.get("label"))}
+            if not clean["label"]:
+                raise HttpError(400, "Every box needs a name.")
+            for name in ("type", "hint"):
+                if field.get(name):
+                    clean[name] = text(field[name])
+            for name in ("half", "big", "required", "hidden"):
+                if field.get(name):
+                    clean[name] = True
+            if isinstance(field.get("options"), list):
+                clean["options"] = [text(o) for o in field["options"][:100] if text(o)]
+            fields.append(clean)
+        keys = [f["key"] for f in fields]
+        if "title" not in keys or len(set(keys)) != len(keys):
+            raise HttpError(400, "Every page needs one title box, and no box twice.")
+        name = text(page.get("name"))
+        if not name:
+            raise HttpError(400, "The page needs a name.")
+        pages.append({"id": key(page.get("id")), "name": name, "one": text(page.get("one", "")) or "entry",
+                      "about": text(page.get("about", "")), "layout": text(page.get("layout", "")),
+                      "pdf": bool(page.get("pdf")), "photos": bool(page.get("photos")),
+                      "deleted": bool(page.get("deleted")), "fields": fields})
+    ids = [p["id"] for p in pages]
+    if len(set(ids)) != len(ids) or set(ids) & {"home", "customize", "search"}:
+        raise HttpError(400, "Two pages have the same address.")
+    return pages
 
 
 # ---------- password, sessions, rate limit ----------
@@ -159,9 +217,14 @@ def check_password(password, stored):
     return hmac.compare_digest(hash_password(password, salt), stored)
 
 
-def set_password():
+def set_login():
     while True:
-        first = getpass.getpass("Choose a password (at least 12 characters): ")
+        email = input("Your email address: ").strip().lower()
+        if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            break
+        print("That does not look like an email address.")
+    while True:
+        first = getpass.getpass("Choose a password (at least 12 characters, hidden while you type): ")
         if len(first) < 12:
             print("Too short. This page can be reached from the internet, so make it long.")
         elif first != getpass.getpass("Type it again: "):
@@ -169,9 +232,15 @@ def set_password():
         else:
             break
     with db() as con:
+        put_setting(con, "email", email)
         put_setting(con, "password", hash_password(first))
         con.execute("DELETE FROM sessions")
-    print("Password saved. Every device has been signed out.")
+    print("Saved. Only this email and password can sign in. Every device has been signed out.")
+
+
+def has_login():
+    with db() as con:
+        return bool(get_setting(con, "email") and get_setting(con, "password"))
 
 
 def token_hash(token):
@@ -277,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.command == "GET" and path in STATIC:
                 name, content_type = STATIC[path]
+                if name == "hero.webp" and BACKGROUND.is_file():
+                    return self.reply(200, BACKGROUND.read_bytes(), "image/jpeg")
                 csp = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                        "img-src 'self' data:; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
                 return self.reply(200, (ROOT / "static" / name).read_bytes(), content_type,
@@ -302,16 +373,19 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = dispatch
 
     def login(self):
-        password = self.read_json().get("password")
-        if not isinstance(password, str) or len(password) > 1000:
-            raise HttpError(400, "Enter your password.")
+        body = self.read_json()
+        email, password = body.get("email"), body.get("password")
+        if not isinstance(email, str) or not isinstance(password, str) or len(email) + len(password) > 1000:
+            raise HttpError(400, "Enter your email and password.")
         forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
         address = self.headers.get("CF-Connecting-IP") or forwarded or self.client_address[0]
         attempt = limiter.claim(address)
         with db() as con:
-            stored = get_setting(con, "password")
-        if not check_password(password, stored):
-            raise HttpError(401, "Wrong password.")
+            stored, owner = get_setting(con, "password"), get_setting(con, "email")
+        password_ok = check_password(password, stored)  # always runs, so timing does not reveal the email
+        email_ok = hmac.compare_digest(email.strip().lower().encode(), owner.encode())
+        if not (password_ok and email_ok):
+            raise HttpError(401, "Wrong email or password.")
         limiter.release(attempt)
         token = secrets.token_urlsafe(32)
         with db() as con:
@@ -330,6 +404,8 @@ class Handler(BaseHTTPRequestHandler):
         with db() as con:
             rows = con.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY id").fetchall()
             self.reply(200, {**{key: get_setting(con, key, default) for key, default in SETTINGS.items()},
+                             "pages": json.loads(get_setting(con, "pages", "null")),
+                             "own_background": BACKGROUND.is_file(),
                              "items": [public_item(con, r) for r in rows]})
 
     def save_settings(self):
@@ -342,12 +418,33 @@ class Handler(BaseHTTPRequestHandler):
                 put_setting(con, key, value.strip())
         self.reply(200, {"ok": True})
 
+    def save_pages(self):
+        pages = clean_pages(self.read_json().get("pages"))
+        with db() as con:
+            put_setting(con, "pages", json.dumps(pages))
+        self.reply(200, {"ok": True})
+
+    def list_deleted(self):
+        with db() as con:
+            rows = con.execute("SELECT * FROM items WHERE deleted IS NOT NULL ORDER BY deleted DESC LIMIT 200").fetchall()
+            self.reply(200, {"items": [public_item(con, r) for r in rows]})
+
+    def save_background(self):
+        self.receive_file(BACKGROUND, MAX_PHOTO, lambda start: start.startswith(b"\xff\xd8\xff"), "a JPEG picture")
+        self.reply(200, {"ok": True})
+
+    def reset_background(self):
+        BACKGROUND.unlink(missing_ok=True)
+        self.close_connection = True
+        self.reply(200, {"ok": True})
+
     def create(self):
         body = self.read_json()
-        if body.get("section") not in SECTIONS:
-            raise HttpError(400, "Unknown section.")
         data, now = clean_fields(body.get("data")), time.time()
         with db() as con:
+            pages = json.loads(get_setting(con, "pages", "[]"))
+            if body.get("section") not in BUILT_IN | {p["id"] for p in pages}:
+                raise HttpError(400, "That page no longer exists.")
             item_id = con.execute("INSERT INTO items (section,data,created,updated) VALUES (?,?,?,?)",
                                   (body["section"], json.dumps(data), now, now)).lastrowid
             item = public_item(con, find_item(con, item_id))
@@ -409,6 +506,15 @@ class Handler(BaseHTTPRequestHandler):
             (PDFS / old).unlink(missing_ok=True)
         self.reply(200, {"ok": True})
 
+    def remove_pdf(self, item_id):
+        with db() as con:
+            old = find_item(con, item_id)["pdf_file"]
+            con.execute("UPDATE items SET pdf_file=NULL, pdf_name=NULL, updated=? WHERE id=?", (time.time(), item_id))
+        if old:
+            (PDFS / old).unlink(missing_ok=True)
+        self.close_connection = True
+        self.reply(200, {"ok": True})
+
     def upload_photo(self, item_id):
         with db() as con:
             find_item(con, item_id)
@@ -459,6 +565,11 @@ ROUTES = [
     ("DELETE", r"/api/items/(\d{1,15})", Handler.delete),
     ("POST", r"/api/items/(\d{1,15})/restore", Handler.restore),
     ("PUT", r"/api/items/(\d{1,15})/pdf", Handler.upload_pdf),
+    ("DELETE", r"/api/items/(\d{1,15})/pdf", Handler.remove_pdf),
+    ("GET", r"/api/deleted", Handler.list_deleted),
+    ("PUT", r"/api/pages", Handler.save_pages),
+    ("PUT", r"/api/background", Handler.save_background),
+    ("DELETE", r"/api/background", Handler.reset_background),
     ("POST", r"/api/items/(\d{1,15})/photos", Handler.upload_photo),
     ("DELETE", r"/api/photos/(\d{1,15})", Handler.delete_photo),
     ("GET", r"/photo/(\d{1,15})", Handler.read_photo),
@@ -468,19 +579,56 @@ ROUTES = [
 ]
 
 
+SERVICE = Path.home() / ".config/systemd/user/research-hub.service"
+
+
+def install():
+    """Run in the background through systemd: starts with the computer and restarts if it stops."""
+    if not has_login():
+        set_login()
+    quoted = [str(p).replace("%", "%%") for p in (sys.executable, ROOT / "hub.py")]
+    SERVICE.parent.mkdir(parents=True, exist_ok=True)
+    SERVICE.write_text(f"""[Unit]
+Description=Research Hub
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart="{quoted[0]}" "{quoted[1]}"
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+""")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "research-hub"], check=True)
+    subprocess.run(["systemctl", "--user", "restart", "research-hub"], check=True)
+    lingering = subprocess.run(["loginctl", "enable-linger"]).returncode == 0
+    print(f"\nDone. The hub now runs in the background at http://127.0.0.1:{PORT}")
+    print("It starts when the computer starts." if lingering else "It starts when you log in to the computer.")
+
+
+def uninstall():
+    subprocess.run(["systemctl", "--user", "disable", "--now", "research-hub"])
+    SERVICE.unlink(missing_ok=True)
+    print("The hub no longer runs in the background. Your data is untouched.")
+
+
 def main():
     init_db()
-    if sys.argv[1:] == ["set-password"]:
-        return set_password()
+    commands = {"set-login": set_login, "install": install, "uninstall": uninstall}
+    if len(sys.argv) == 2 and sys.argv[1] in commands:
+        return commands[sys.argv[1]]()
     if sys.argv[1:]:
         sys.exit(__doc__)
-    with db() as con:
-        has_password = bool(get_setting(con, "password"))
-    if not has_password:
+    if not has_login():
         if not sys.stdin.isatty():
-            sys.exit("No password yet. Run: python3 hub.py set-password")
-        set_password()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            sys.exit("No sign-in yet. Run: python3 hub.py set-login")
+        set_login()
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        sys.exit(f"Port {PORT} is in use. The hub may already be running: http://127.0.0.1:{PORT}")
     print(f"Research Hub is running at http://127.0.0.1:{PORT}  (Ctrl+C stops it)", flush=True)
     try:
         server.serve_forever()

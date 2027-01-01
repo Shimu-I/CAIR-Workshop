@@ -1,14 +1,14 @@
 "use strict";
 
-// Each section lists its form fields. To add a field, add one line here; nothing else changes.
-// Keys used by the page itself: title, url, status, deadline, date, tags, group.
+// The pages the hub starts with. Changes made on the Customize page are saved in the database and win over these.
+// Keys with a special meaning: title, url, status, deadline, date, tags, group, number.
 const title = (label) => ({ key: "title", label, required: true });
 const url = { key: "url", label: "Link", type: "url", hint: "https://…" };
 const tags = { key: "tags", label: "Tags", hint: "agents, prompt injection" };
 const long = (key, label, hint) => ({ key, label, hint, type: "textarea" });
 const half = (key, label, hint, type) => ({ key, label, hint, type, half: true });
 
-const SECTIONS = [
+const DEFAULT_PAGES = [
   { id: "workshop", name: "CAIR workshop", one: "class", pdf: true, photos: true,
     about: "All 11 classes: what they gave, what I prepared, notices and my output.", defaults: { status: "Upcoming" },
     fields: [title("Class topic"), half("number", "Class number", "", "number"), half("date", "Date", "", "date"),
@@ -19,9 +19,9 @@ const SECTIONS = [
       long("given", "What they gave", "Slides, tasks, links"),
       long("output", "Output", "- [ ] what I have to make"),
       long("notes", "My notes"), { ...url, label: "Link to slides or recording" }] },
-  { id: "labs", name: "Tech giant labs", one: "lab", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
+  { id: "labs", name: "Tech giant labs", one: "lab", layout: "tiles", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
     fields: [title("Lab name"), url, { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
-  { id: "groups", name: "Research labs", one: "research lab", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "people", "focus"],
+  { id: "groups", name: "Research labs", one: "research lab", layout: "tiles", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "people", "focus"],
     fields: [title("Lab or group name"), url, half("host", "University or organisation"), half("people", "People to follow"),
       { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
   { id: "universities", name: "Universities", one: "university", about: "Where I might do higher studies, with programs, deadlines and status.", meta: ["program", "country", "people"],
@@ -36,12 +36,33 @@ const SECTIONS = [
       long("problem", "Problem", "What question does it answer?"), long("method", "Method"),
       long("findings", "Key findings"), long("gaps", "Limitations and gaps", "What could I work on?"),
       long("notes", "My take")] },
-  { id: "notes", name: "Notes", one: "note", about: "Study and class notes to come back to.", dated: true, pdf: true,
+  { id: "notes", name: "Notes", one: "note", about: "Study and class notes to come back to.", layout: "posts", pdf: true,
     fields: [title("Title"), { ...long("body", "Note", "Markdown works: # heading, **bold**, - list, > quote"), big: true }, tags] },
-  { id: "thoughts", name: "Thoughts", one: "post", about: "My own ideas and reflections, written like a blog.", dated: true,
+  { id: "thoughts", name: "Thoughts", one: "post", about: "My own ideas and reflections, written like a blog.", layout: "posts",
     fields: [title("Title"), half("date", "Date", "", "date"), { ...tags, half: true },
       { ...long("body", "Post", "Markdown works: # heading, **bold**, - list, > quote"), big: true }] },
 ];
+
+let ALL_PAGES = DEFAULT_PAGES; // includes deleted ones
+let SECTIONS = DEFAULT_PAGES;
+const pageById = (id) => SECTIONS.find((s) => s.id === id);
+
+function readPages(saved) {
+  const base = (id) => DEFAULT_PAGES.find((p) => p.id === id);
+  ALL_PAGES = saved
+    ? [...saved.map((p) => ({ ...base(p.id), ...p,
+      fields: p.fields.filter((f) => !f.hidden), removed: p.fields.filter((f) => f.hidden) })), ...DEFAULT_PAGES.filter((p) => !saved.some((s) => s.id === p.id))]
+    : DEFAULT_PAGES;
+  SECTIONS = ALL_PAGES.filter((p) => !p.deleted);
+}
+
+// Short boxes the user added, which are shown under the title with their names.
+function extraFacts(section, data) {
+  const built = DEFAULT_PAGES.find((p) => p.id === section.id);
+  const known = built ? built.fields.map((f) => f.key) : ["title", "url", "tags", "group", ...(section.layout === "posts" ? ["date"] : [])];
+  return section.fields.filter((f) => f.type !== "textarea" && f.type !== "url" && data[f.key] && !known.includes(f.key))
+    .map((f) => `${f.label}: ${f.type === "date" ? showDate(data[f.key]) : data[f.key]}`);
+}
 
 const $ = (id) => document.getElementById(id);
 let state = { title: "", eyebrow: "", headline: "", intro: "", workshop_notice: "", items: [] };
@@ -180,14 +201,19 @@ function renderItem(section, item) {
   const d = item.data;
   const links = el("div", { className: "links" });
   if (item.pdf) links.append(el("a", { href: `/pdf/${item.id}`, target: "_blank", textContent: "PDF", title: item.pdf }));
+  for (const f of section.fields) {
+    if (f.type === "url" && f.key !== "url" && /^https?:\/\//i.test(d[f.key] || "")) links.append(external(d[f.key], f.label));
+  }
   const edit = el("button", { className: "plain", textContent: "Edit", onclick: () => openEditor(section, item) });
   edit.setAttribute("aria-label", `Edit ${d.title}`);
   links.append(edit);
 
   const facts = section.meta ? section.meta.map((k) => d[k]).filter(Boolean) : [];
   if (section.id === "papers" && d.status) facts.push(d.status);
-  if (section.dated) facts.push(showDate(d.date || item.created));
+  if (section.layout === "posts") facts.push(showDate(d.date || item.created));
   if (section.id === "workshop") facts.push(d.date ? showDate(d.date) : "Date not set", item === nextClass() ? "Next class" : d.status);
+  const extras = extraFacts(section, d);
+  facts.push(...extras);
   const meta = facts.length ? el("p", { className: "meta", textContent: facts.join(" · ") }) : null;
 
   const detail = el("div", { className: "detail" });
@@ -199,7 +225,7 @@ function renderItem(section, item) {
   let more = null;
   if (detail.childNodes.length) {
     more = el("details", { open: openIds.has(item.id) },
-      el("summary", { textContent: section.dated ? "Read" : section.id === "workshop" ? "Details" : "Notes" }), detail);
+      el("summary", { textContent: section.layout === "posts" ? "Read" : section.id === "workshop" ? "Details" : "Notes" }), detail);
     more.ontoggle = () => openIds[more.open ? "add" : "delete"](item.id);
   }
   const tagRow = el("div", { className: "tags" });
@@ -220,7 +246,7 @@ function renderItem(section, item) {
       el("div", { className: "top" }, heading, cell([d.program, d.country].filter(Boolean).join(", ")),
         cell(d.deadline ? `Due ${showDate(d.deadline)}` : ""),
         d.status ? el("span", { className: `cell state ${stage}`, textContent: d.status }) : cell(""), links),
-      d.people ? el("p", { className: "meta", textContent: d.people }) : null, photos, more);
+      d.people || extras.length ? el("p", { className: "meta", textContent: [d.people, ...extras].filter(Boolean).join(" · ") }) : null, tagList, photos, more);
   }
   const row = el("div", { className: "row" }, heading, links);
   if (section.id === "workshop") {
@@ -230,14 +256,14 @@ function renderItem(section, item) {
     return article(Voxels.block(color, 15), el("div", {}, row, meta, notice, photos, more));
   }
   if (section.id === "papers") return article(Voxels.block(paperColor(d.status), 15), el("div", {}, row, meta, tagList, photos, more));
-  if (section.id === "labs" || section.id === "groups") return article(el("div", { className: "emblem" }, Voxels.emblem(d.title)), row, meta, tagList, photos, more);
+  if (section.layout === "tiles") return article(el("div", { className: "emblem" }, Voxels.emblem(d.title)), row, meta, tagList, photos, more);
   return article(row, meta, tagList, photos, more);
 }
 
 // Papers are blocks: pale until opened, light blue while reading, solid blue once read.
 const paperColor = (status) => ({ Read: "#1f46c9", Reading: "#8fb0fb" }[status] || "#cfd0d8");
 
-const classes = () => state.items.filter((i) => i.section === "workshop")
+const classes = () => state.items.filter((i) => i.section === "workshop" && pageById("workshop"))
   .sort((a, b) => (a.data.number || 999) - (b.data.number || 999) || a.id - b.id);
 const nextClass = () => classes().find((c) => c.data.status !== "Completed");
 
@@ -259,7 +285,7 @@ function renderWorkshop() {
 
 function sortItems(section, items) {
   if (section.id === "workshop") return classes().filter((c) => items.includes(c));
-  if (section.dated) return items.sort((a, b) => itemDate(b).localeCompare(itemDate(a)) || b.id - a.id);
+  if (section.layout === "posts") return items.sort((a, b) => itemDate(b).localeCompare(itemDate(a)) || b.id - a.id);
   if (section.id === "universities") {
     return items.sort((a, b) => (a.data.deadline || "9999").localeCompare(b.data.deadline || "9999") || a.data.title.localeCompare(b.data.title));
   }
@@ -270,7 +296,7 @@ function sortItems(section, items) {
 const linkedItem = () => state.items.find((i) => location.hash === `#item-${i.id}`);
 function currentPage() {
   const id = linkedItem()?.section || location.hash.slice(1);
-  return SECTIONS.some((s) => s.id === id) ? id : "home";
+  return pageById(id) || id === "customize" ? id : "home";
 }
 
 function showPage() {
@@ -278,7 +304,7 @@ function showPage() {
   if (item) openIds.add(item.id);
   renderSections();
   window.scrollTo(0, 0);
-  if (item) $(`item-${item.id}`).scrollIntoView({ block: "center" });
+  if (item) $(`item-${item.id}`)?.scrollIntoView({ block: "center" });
 }
 
 function sectionFact(section, items) {
@@ -301,12 +327,12 @@ function renderSection(section, shown, searching) {
   // On its own page the heading sits on the artwork; everything else goes on a solid sheet.
   const head = el("div", { className: "section-head" },
     el(searching ? "h2" : "h1", { textContent: section.name }),
-    searching ? null : el("p", { textContent: section.about }),
+    searching || !section.about ? null : el("p", { textContent: section.about }),
     el("button", { textContent: `Add ${section.one}`, onclick: () => openEditor(section) }));
   const node = el("div", { className: "sheet" }, searching ? head : null);
   if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
   if (section.id === "workshop" && !searching) node.append(renderWorkshop());
-  const grouped = { papers: "No topic", workshop: "Other classes" }[section.id];
+  const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
   const groups = new Map();
   for (const item of shown) {
     const key = grouped ? item.data.group || grouped : "";
@@ -316,7 +342,7 @@ function renderSection(section, shown, searching) {
     const list = el("div", { className: "items" }, ...items.map((i) => renderItem(section, i)));
     node.append(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
   }
-  return el("section", { id: section.id, className: section.id }, searching ? null : head, node);
+  return el("section", { id: section.id, className: `${section.id} ${section.layout || ""}` }, searching ? null : head, node);
 }
 
 // Draws the menu and the current page, or results from every page while searching.
@@ -342,13 +368,15 @@ function renderSections() {
     if (searching ? shown.length : page === section.id) nodes.push(renderSection(section, shown, searching));
   }
   if (page === "home") nodes.push(renderHome());
+  if (page === "customize") nodes.push(renderCustomize());
   if (!nodes.length) nodes.push(el("p", { className: "empty", textContent: "No matches. Try a different word." }));
   $("nav").replaceChildren(...menu);
   $("sections").replaceChildren(...nodes);
   $("top").hidden = page !== "home";
   document.body.classList.toggle("inner", page !== "home");
   const current = SECTIONS.find((s) => s.id === page);
-  document.title = current ? `${current.name} | ${state.title}` : state.title;
+  const name = page === "customize" ? "Customize" : current?.name;
+  document.title = name ? `${name} | ${state.title}` : state.title;
 }
 
 function render() {
@@ -356,12 +384,22 @@ function render() {
   renderHeadline(state.headline);
   $("eyebrow").textContent = state.eyebrow;
   $("intro").textContent = state.intro;
-  const papers = state.items.filter((i) => i.section === "papers");
+  const target = { 1: pageById(state.button1_page), 2: pageById(state.button2_page), menu: pageById(state.menu_page) };
+  $("button1").hidden = !target[1] || !state.button1_label;
+  $("button1").textContent = state.button1_label;
+  $("button1").href = "#" + state.button1_page;
+  $("button2").hidden = !target[2] || !state.button2_label;
+  $("button2").textContent = state.button2_label;
+  $("button2").onclick = () => openEditor(target[2]);
+  $("menu-add").hidden = !target.menu;
+  $("menu-add").textContent = `Add ${target.menu?.one}`;
+  $("menu-add").onclick = () => openEditor(target.menu);
+  const papers = state.items.filter((i) => i.section === "papers" && pageById("papers"));
   const count = (s) => papers.filter((p) => p.data.status === s).length;
   const next = state.items
-    .filter((i) => i.data.deadline >= today() && !["Applied", "Admitted", "Rejected"].includes(i.data.status))
+    .filter((i) => pageById(i.section) && i.data.deadline >= today() && !["Applied", "Admitted", "Rejected"].includes(i.data.status))
     .sort((a, b) => a.data.deadline.localeCompare(b.data.deadline))[0];
-  const stack = el("div", { className: "stack" });
+  const stack = papers.length ? el("div", { className: "stack" }) : "";
   const order = ["Read", "Reading"];
   const rank = (p) => (order.indexOf(p.data.status) + 1) || 3;
   for (const paper of [...papers].sort((a, b) => rank(a) - rank(b)).slice(0, 60)) {
@@ -374,6 +412,7 @@ function render() {
   if (next) lines.push(`Next deadline: ${next.data.title}, ${showDate(next.data.deadline)}`);
   const upcoming = nextClass();
   $("progress").replaceChildren(stack, ...lines.map((text) => el("p", { textContent: text })));
+  $("progress").hidden = !papers.length && !lines.length && !upcoming;
   if (upcoming) {
     const { number, title: topic, date } = upcoming.data;
     $("progress").append(el("p", {}, "Next CAIR class: ",
@@ -390,6 +429,7 @@ function renderHeadline(text) {
 async function load() {
   try {
     state = await api("GET", "/api/items");
+    readPages(state.pages);
     const firstView = $("app").hidden;
     if (firstView && nextClass()) openIds.add(nextClass().id); // show what to prepare
     $("login").hidden = true;
@@ -401,7 +441,7 @@ async function load() {
     document.body.classList.remove("inner");
     $("login").hidden = false;
     $("login").querySelector(".error").textContent = error.status === 401 ? "" : error.message;
-    $("password").focus();
+    $("email").focus();
   }
 }
 
@@ -417,19 +457,21 @@ function toast(message, action, run) {
 // ---------- photos ----------
 
 // Shrinks a photo on this device and re-saves it as JPEG, which also drops its location data.
-async function shrinkPhoto(file) {
+async function shrinkPhoto(file, shape = null) { // shape: width divided by height, to crop to
   let bitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
     throw new Error(`"${file.name}" can't be opened here. Save it as a JPEG or PNG and try again.`);
   }
-  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
-  const canvas = el("canvas", { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) });
+  const width = shape ? Math.min(bitmap.width, bitmap.height * shape) : bitmap.width;
+  const height = shape ? width / shape : bitmap.height;
+  const scale = Math.min(1, 2000 / Math.max(width, height));
+  const canvas = el("canvas", { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#fff"; // behind transparent images
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, (bitmap.width - width) / 2, (bitmap.height - height) / 2, width, height, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
   if (!blob) throw new Error(`"${file.name}" could not be prepared. Try another photo.`);
@@ -496,8 +538,10 @@ function buildField(field, value) {
   const id = "f-" + field.key;
   let input;
   if (field.options) {
-    input = el("select", { id }, el("option", { value: "", textContent: "Not set" }),
-      ...field.options.map((o) => el("option", { value: o, textContent: o })));
+    const options = field.options.map((o) => (Array.isArray(o) ? o : [o, o]));
+    if (value && !options.some(([v]) => v === value)) options.push([value, value]); // a choice that was renamed or removed
+    input = el("select", { id }, el("option", { value: "", textContent: field.empty || "Not set" }),
+      ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
   } else if (field.type === "textarea") {
     input = el("textarea", { id, className: field.big ? "long" : "", placeholder: field.hint || "" });
   } else {
@@ -510,20 +554,25 @@ function buildField(field, value) {
 }
 
 function openEditor(section, item = null) {
+  const pageChoices = SECTIONS.map((s) => [s.id, s.name]);
   const settings = section === "settings" || section === "notices";
   const fields = section === "notices" ? [{ ...long("workshop_notice", "Notices", "- one notice per line"), big: true }] : settings ? [title("Page name"),
     { key: "eyebrow", label: "Small line above the headline" },
     { key: "headline", label: "Headline", hint: "Put *asterisks* around the words to show in blue" },
-    { key: "intro", label: "Introduction" }] : section.fields;
-  const values = settings ? state : item ? item.data : section.id === "thoughts" ? { date: today() } : section.defaults || {};
+    { key: "intro", label: "Introduction" },
+    { ...half("button1_label", "Blue button text") }, { ...half("button1_page", "Opens this page"), options: pageChoices, empty: "Hide button" },
+    { ...half("button2_label", "Second button text") }, { ...half("button2_page", "Adds an entry to"), options: pageChoices, empty: "Hide button" },
+    { key: "menu_page", label: "Add button in the menu adds an entry to", options: pageChoices, empty: "Hide button" }] : section.fields;
+  const values = settings ? state : item ? item.data : section.layout === "posts" ? { date: today() } : section.defaults || {};
   editing = { section, item, settings, dirty: false, photos: [], removed: new Set() };
-  $("editor-title").textContent = section === "notices" ? "Edit notice board" : settings ? "Edit headline" : `${item ? "Edit" : "Add"} ${section.one}`;
+  $("editor-title").textContent = section === "notices" ? "Edit notice board" : settings ? "Edit home page" : `${item ? "Edit" : "Add"} ${section.one}`;
   $("fields").replaceChildren(...fields.map((f) => buildField(f, values[f.key])));
   if (section.pdf) {
     $("fields").append(el("div", { className: "field" },
       el("label", { htmlFor: "f-pdf", textContent: item?.pdf ? "Replace PDF" : "PDF" }),
       el("input", { id: "f-pdf", type: "file", accept: "application/pdf,.pdf" }),
-      item?.pdf ? el("small", { textContent: `Current file: ${item.pdf}` }) : null));
+      item?.pdf ? el("small", { textContent: `Current file: ${item.pdf}` }) : null,
+      item?.pdf ? el("label", { className: "tick" }, el("input", { id: "f-drop-pdf", type: "checkbox" }), "Remove this PDF") : null));
   }
   if (section.photos) $("fields").append(photoField(item));
   editorError("");
@@ -534,10 +583,14 @@ function openEditor(section, item = null) {
 
 async function save(event) {
   event.preventDefault();
+  if (editing.submit) return editing.submit();
   const { section, settings } = editing;
-  const data = {};
+  // Start from what is stored, so text from boxes that were removed from the form is not lost.
+  const data = settings ? {} : { ...editing.item?.data };
   for (const input of $("fields").querySelectorAll("[data-key]")) data[input.dataset.key] = input.value.trim();
-  if (data.url && !/^https?:\/\//i.test(data.url)) data.url = "https://" + data.url;
+  for (const field of settings ? [] : section.fields) {
+    if (field.type === "url" && data[field.key] && !/^https?:\/\//i.test(data[field.key])) data[field.key] = "https://" + data[field.key];
+  }
   const file = $("f-pdf")?.files[0];
   if (file && file.size > 95 * 1024 * 1024) return editorError("That PDF is over 95 MB. Choose a smaller file.");
   $("save").disabled = true;
@@ -545,7 +598,7 @@ async function save(event) {
   editorError("");
   try {
     if (settings) {
-      const { items, ...current } = state;
+      const { items, pages, ...current } = state;
       await api("PUT", "/api/settings", { ...current, ...data });
     }
     else {
@@ -553,6 +606,7 @@ async function save(event) {
       editing.item = editing.item
         ? await api("PUT", `/api/items/${editing.item.id}`, { data })
         : await api("POST", "/api/items", { section: section.id, data });
+      if (!file && $("f-drop-pdf")?.checked) await api("DELETE", `/api/items/${editing.item.id}/pdf`);
       if (file) await api("PUT", `/api/items/${editing.item.id}/pdf`, file, { "X-Filename": encodeURIComponent(file.name) });
       for (const id of [...editing.removed]) {
         await api("DELETE", `/api/photos/${id}`).catch((error) => { if (error.status !== 404) throw error; });
@@ -601,7 +655,7 @@ $("login").querySelector("form").onsubmit = async (event) => {
   const button = $("login").querySelector("button");
   button.disabled = true;
   try {
-    await api("POST", "/api/login", { password: $("password").value });
+    await api("POST", "/api/login", { email: $("email").value, password: $("password").value });
     $("password").value = "";
     await load();
   } catch (error) {
@@ -611,7 +665,6 @@ $("login").querySelector("form").onsubmit = async (event) => {
 $("logout").onclick = async () => {
   try { await api("POST", "/api/logout"); location.reload(); } catch (error) { toast(error.message); }
 };
-$("edit-page").onclick = () => openEditor("settings");
 $("search").oninput = renderSections;
 $("editor").querySelector("form").onsubmit = save;
 $("editor").oninput = () => { editing.dirty = true; };
@@ -623,8 +676,6 @@ $("editor").addEventListener("cancel", (event) => {
 $("viewer").onclick = () => $("viewer").close();
 $("cancel").onclick = closeEditor;
 $("delete").onclick = remove;
-$("write").onclick = () => openEditor(SECTIONS.find((s) => s.id === "thoughts"));
-$("add-paper").onclick = () => openEditor(SECTIONS.find((s) => s.id === "papers"));
 
 // The left menu: remembered on wide screens, an overlay on narrow ones.
 const narrow = matchMedia("(max-width: 900px)");
@@ -643,6 +694,7 @@ $("search").onkeydown = (event) => { if (event.key === "Enter" && narrow.matches
 addEventListener("hashchange", () => {
   if ($("app").hidden) return;
   $("search").value = "";
+  if (narrow.matches) setMenu(false);
   showPage();
 });
 addEventListener("keydown", (event) => {
@@ -652,4 +704,4 @@ addEventListener("keydown", (event) => {
     $("search").focus();
   }
 });
-load();
+addEventListener("DOMContentLoaded", load);

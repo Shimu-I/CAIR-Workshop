@@ -151,7 +151,7 @@ summary { cursor: pointer; color: var(--blue); width: fit-content; font-size: 1r
 .items { background: var(--white); border: 1px solid var(--line); border-width: 1px 0 0 1px; }
 .item { border: 1px solid var(--line); border-width: 0 1px 1px 0; padding: 1.5rem; min-width: 0; transition: background .18s; }
 .item:hover { background: #fff; }
-.labs .items, .groups .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
+.tiles .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
 .emblem { height: 76px; display: flex; align-items: flex-end; margin-bottom: 1.1rem; transition: transform .25s; }
 .item:hover .emblem { transform: translateY(-5px); }
 
@@ -181,7 +181,7 @@ summary { cursor: pointer; color: var(--blue); width: fit-content; font-size: 1r
 .topic { margin-top: 2rem; }
 .topic > h3 { font-size: 1.35rem; margin-bottom: .8rem; }
 .papers .item, .workshop .item { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 1.2rem; }
-.notes .item h3, .thoughts .item h3 { font-size: 1.5rem; }
+.posts .item h3 { font-size: 1.5rem; }
 
 .prose > :first-child { margin-top: 0; }
 .prose > :last-child { margin-bottom: 0; }
@@ -196,12 +196,38 @@ summary { cursor: pointer; color: var(--blue); width: fit-content; font-size: 1r
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
 
 /* sign in */
-.login { min-height: 100vh; padding: max(2rem, 13vh) max(1.2rem, 7vw) 2rem; }
+.login { min-height: 100vh; padding: max(2rem, 9vh) max(1.2rem, 7vw) 2rem; }
 .login form { width: min(23rem, 100%); }
 .login .mark { width: 3.2rem; }
 .login h1 { font-size: 3rem; letter-spacing: -.02em; margin: 1.1rem 0 .3rem; }
 .login form > p:first-of-type { color: var(--soft); margin: 0 0 1.5rem; font-size: 1.15rem; }
+.login input + label { margin-top: .8rem; }
 .login button { width: 100%; margin-top: 1rem; padding: .8rem; }
+
+/* customize */
+.panel { background: var(--white); border: 1px solid var(--line); padding: 1.5rem; }
+.panel + .panel { margin-top: 1.2rem; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.5rem; }
+.panel-head > div { flex: 1 1 15rem; }
+.panel h2 { font-size: 1.5rem; }
+.panel p { margin: .2rem 0 0; color: var(--soft); line-height: 1.4; }
+.panel > label { margin-top: 1rem; }
+.panel .empty { margin-top: 1.2rem; }
+.lines { list-style: none; margin: 1.2rem 0 0; padding: 0; }
+.lines:empty { display: none; }
+.lines li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.5rem; border-top: 1px solid var(--line); padding: .8rem 0; }
+.lines li > div:first-child { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+.line-actions { display: flex; align-items: center; gap: 1.1rem; }
+.line-actions button:disabled { opacity: .35; cursor: default; }
+.boxes { list-style: none; margin: .8rem 0; padding: 0; }
+.boxes li { display: grid; grid-template-columns: minmax(0, 1fr) 9rem auto; align-items: center; gap: .4rem 1rem; border-top: 1px solid var(--line); padding: .6rem 0; }
+.boxes span { color: var(--soft); line-height: 1.25; }
+.choices { grid-column: 1 / -1; }
+.add-box { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .8rem; }
+.add-box label { margin: 0; }
+.ticks { align-self: end; }
+.tick { display: flex; align-items: center; gap: .6rem; font-weight: 400; cursor: pointer; }
+.tick input { width: 1.05rem; height: 1.05rem; padding: 0; flex: none; accent-color: var(--blue); }
 
 /* photos */
 .photos { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
@@ -260,7 +286,11 @@ small { color: var(--soft); font-size: .95rem; }
   input, textarea, select { font-size: 16px; }
   dialog form { padding: 1.3rem 1.1rem 0; }
 }
-@media (max-width: 520px) { .field.half { grid-column: 1 / -1; } }
+@media (max-width: 520px) {
+  .field.half { grid-column: 1 / -1; }
+  .boxes li { grid-template-columns: 1fr auto; }
+  .boxes li > input { grid-column: 1 / -1; }
+}
 @media (prefers-reduced-motion: reduce) {
   .emblem, .stack a, .guide canvas, .menu, #app { transition: none; }
 }

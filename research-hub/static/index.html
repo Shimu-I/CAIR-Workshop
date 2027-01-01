@@ -7,7 +7,7 @@
 <title>Shimu</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%235f8df5' d='M16 2 29 9 16 16 3 9z'/%3E%3Cpath fill='%231f46c9' d='M3 9l13 7v14L3 23z'/%3E%3Cpath fill='%2314183a' d='M29 9 16 16v14l13-7z'/%3E%3C/svg%3E">
 <link rel="preload" href="/source-serif.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/hero.webp" as="image" type="image/webp">
+<link rel="preload" href="/hero.webp" as="image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -16,6 +16,8 @@
     <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="m1" d="M16 2 29 9 16 16 3 9z"/><path class="m2" d="M3 9l13 7v14L3 23z"/><path class="m3" d="M29 9 16 16v14l13-7z"/></svg>
     <h1>Welcome back</h1>
     <p>Sign in to open your research hub.</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
     <label for="password">Password</label>
     <input id="password" type="password" autocomplete="current-password" required>
     <p class="error" role="alert"></p>
@@ -32,8 +34,8 @@
     <input id="search" type="search" placeholder="Search everything" aria-label="Search everything" title="Press / to search">
     <nav id="nav" aria-label="Sections"></nav>
     <div class="menu-foot">
-      <button id="add-paper" class="dark">Add paper</button>
-      <button id="edit-page" class="plain">Edit headline</button>
+      <button id="menu-add" class="dark"></button>
+      <a class="plain" href="#customize">Customize</a>
       <button id="logout" class="plain">Sign out</button>
     </div>
   </aside>
@@ -50,8 +52,8 @@
         <h1 id="headline"></h1>
         <p id="intro"></p>
         <div class="hero-actions">
-          <a class="button primary" href="#papers">Open literature review →</a>
-          <button id="write">Write a thought</button>
+          <a id="button1" class="button primary"></a>
+          <button id="button2"></button>
         </div>
       </div>
     </div>
@@ -84,5 +86,6 @@
 <noscript>This page needs JavaScript.</noscript>
 <script src="/voxels.js"></script>
 <script src="/app.js"></script>
+<script src="/customize.js"></script>
 </body>
 </html>
