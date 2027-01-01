@@ -1,7 +1,7 @@
 "use strict";
 
 // The pages the hub starts with. Changes made on the Customize page are saved in the database and win over these.
-// Keys with a special meaning: title, url, status, deadline, date, tags, group, number, priority.
+// Keys with a special meaning: title, url, status, deadline, date, tags, group, number, priority, star.
 const title = (label) => ({ key: "title", label, required: true });
 const url = { key: "url", label: "Link", type: "url", hint: "https://…" };
 const links = { key: "links", label: "More links", type: "links", hint: "One per line, for example:\nhttps://github.com/name\nhttps://linkedin.com/in/name\nProject page https://example.com" };
@@ -26,10 +26,10 @@ const DEFAULT_PAGES = [
   { id: "labs", name: "Tech giant labs", one: "lab", layout: "tiles", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
     fields: [title("Lab name"), url, { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
   { id: "groups", name: "Research labs", one: "research lab", photos: true, layout: "tiles", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "country", "people", "focus"],
-    fields: [title("Lab or group name"), url, links, group("labs"), priority, half("country", "Country", "Adds it to that country in the left menu"), half("host", "University or organisation"), half("people", "People to follow"),
+    fields: [title("Lab or group name"), url, links, group("labs"), priority, half("country", "Country", "Adds it to that country in the Country list"), half("host", "University or organisation"), half("people", "People to follow"),
       { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
   { id: "universities", name: "Universities", one: "university", photos: true, about: "Where I might do higher studies, with programs, deadlines and status.", meta: ["program", "country", "people"],
-    fields: [title("University"), url, links, group("universities"), priority, { key: "ranking", label: "World ranking", hint: "QS 10, CSRankings 23" }, half("program", "Program I'm targeting"), half("country", "Country", "Adds it to that country in the left menu"),
+    fields: [title("University"), url, links, group("universities"), priority, { key: "ranking", label: "World ranking", hint: "QS 10, CSRankings 23" }, half("program", "Program I'm targeting"), half("country", "Country", "Adds it to that country in the Country list"),
       half("lab", "Lab I'm targeting"), half("people", "Professors I'm targeting"),
       { ...half("status", "Status"), options: ["Suggested", "Considering", "Preparing", "Applied", "Admitted", "Rejected"] },
       half("deadline", "Application deadline", "", "date"),
@@ -245,6 +245,7 @@ function renderItem(section, item) {
     mark.setAttribute("aria-label", `${mark.textContent}: ${d.title}`);
     links.append(mark);
   }
+  if (ranked(section)) links.append(starButton(item));
   links.append(edit);
 
   const facts = section.meta ? section.meta.map((k) => d[k]).filter(Boolean) : [];
@@ -330,17 +331,38 @@ function progressBar(all) {
     el("p", { className: "meta", textContent: next ? `Next: class ${next.data.number || ""}, ${next.data.title}${next.data.date ? `, ${showDate(next.data.date)}` : ""}` : all.length ? "All classes completed." : "" }));
 }
 
-async function markClass(item, button) {
-  const before = item.data.status;
+// Saves a small change made with a button on the page. Returns false if it could not be saved.
+async function saveChange(item, changes, button) {
+  const before = item.data;
   button.disabled = true;
-  item.data.status = before === "Completed" ? "Upcoming" : "Completed";
+  item.data = { ...before, ...changes };
+  let saved = true;
   try {
     await api("PUT", `/api/items/${item.id}`, { data: item.data });
   } catch (error) {
-    item.data.status = before;
-    toast(error.message);
+    item.data = before;
+    saved = false;
+    toast(error.status === 401 ? "You were signed out. Reload the page to sign in." : error.message);
   }
   render();
+  return saved;
+}
+
+const markClass = (item, button) => saveChange(item, { status: item.data.status === "Completed" ? "Upcoming" : "Completed" }, button);
+
+function starButton(item) {
+  const on = Boolean(item.data.star);
+  const button = el("button", { className: `plain star${on ? " on" : ""}`, textContent: on ? "★" : "☆", title: on ? "Remove star" : "Star: keep on top" });
+  button.setAttribute("aria-label", `Star ${item.data.title}`);
+  button.setAttribute("aria-pressed", on);
+  button.onclick = async () => {
+    const y = window.scrollY;
+    if (!await saveChange(item, { star: on ? "" : "starred" }, button)) return;
+    window.scrollTo(0, y); // the entry moves, the page stays where it was
+    document.querySelector(`#item-${item.id} .star`)?.focus({ preventScroll: true });
+    toast(on ? `Star removed from "${item.data.title}".` : `"${item.data.title}" is now on top.`);
+  };
+  return button;
 }
 
 // The progress bar, the climb and the notice board at the top of the workshop section.
@@ -372,7 +394,7 @@ function sortItems(section, items) {
 }
 
 // Each menu item is a page. The address is #papers for a page, or #item-12 for one entry on its page.
-// Universities and research labs are also split by country: #universities shows the top 12, #universities/Canada one country.
+// Universities and research labs have a country list: #universities shows starred entries and the top 12, #universities/Canada one country.
 const linkedItem = () => state.items.find((i) => location.hash === `#item-${i.id}`);
 function currentPage() {
   const id = linkedItem()?.section || location.hash.slice(1).split("/")[0];
@@ -380,16 +402,17 @@ function currentPage() {
 }
 
 const TOP = 12;
-const ALL = "All", NO_COUNTRY = "No country";
+const STARRED = "Starred", NO_COUNTRY = "No country";
 const countryOf = (item) => item.data.country || NO_COUNTRY;
 function placesOf(section) {
   const items = state.items.filter((i) => i.section === section.id);
   if (!ranked(section) || !items.some((i) => i.data.country)) return [];
   const top = items.filter((i) => Number(i.data.priority) > 0 && Number(i.data.priority) <= TOP);
+  const first = items.filter((i) => i.data.star || top.includes(i));
   const names = [...new Set(items.map(countryOf))].sort((a, b) => (a === NO_COUNTRY) - (b === NO_COUNTRY) || a.localeCompare(b));
-  return [...(top.length ? [{ name: `Top ${TOP}`, hash: section.id, items: top }] : []),
+  return [...(first.length ? [{ name: first.length > top.length || !top.length ? `Starred and top ${TOP}` : `Top ${TOP}`, hash: section.id, items: first }] : []),
     ...names.map((name) => ({ name, hash: `${section.id}/${encodeURIComponent(name)}`, items: items.filter((i) => countryOf(i) === name) })),
-    { name: ALL, hash: `${section.id}/${ALL}`, items }];
+    { name: "All countries", hash: `${section.id}/All`, items }];
 }
 function currentPlace(places) {
   const item = linkedItem();
@@ -421,11 +444,10 @@ function renderHome() {
     el("span", { textContent: sectionFact(section, state.items.filter((i) => i.section === section.id)) }))));
 }
 
-// The same choice as in the left menu, for when the menu is closed.
 function placePicker(places, place) {
   const pick = el("select", { onchange: () => { location.hash = pick.value; } },
     ...places.map((p) => el("option", { value: p.hash, textContent: `${p.name} (${p.items.length})`, selected: p === place })));
-  return el("label", { className: "place" }, "Show", pick);
+  return el("label", { className: "place" }, "Country", pick);
 }
 
 function renderSection(section, shown, searching, places = [], place = null) {
@@ -444,10 +466,10 @@ function renderSection(section, shown, searching, places = [], place = null) {
   const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
   const groups = new Map();
   for (const item of shown) {
-    const key = section.id === "gallery" ? photoMonth(item) : grouped ? item.data.group || grouped : "";
+    const key = section.id === "gallery" ? photoMonth(item) : ranked(section) && item.data.star ? STARRED : grouped ? item.data.group || grouped : "";
     groups.set(key, [...(groups.get(key) || []), item]);
   }
-  for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
+  for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => (b[0] === STARRED) - (a[0] === STARRED) || a[0].localeCompare(b[0], undefined, { numeric: true }))) {
     const list = el("div", { className: "items" }, ...items.map((i) => renderItem(section, i)));
     node.append(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
   }
@@ -485,12 +507,7 @@ function renderSections() {
     const places = !searching && page === section.id ? placesOf(section) : [], place = places.length ? currentPlace(places) : null;
     menu.push(menuLink(section.id, section.name, section.id === "workshop" && !searching
       ? `${all.filter((i) => i.data.status === "Completed").length}/${all.length}` : shown.length));
-    for (const p of places) {
-      const link = el("a", { className: "sub", href: "#" + p.hash }, p.name, el("span", { textContent: p.items.length }));
-      if (p === place) link.setAttribute("aria-current", "true");
-      menu.push(link);
-    }
-    if (place) view += "/" + place.name;
+    if (place) view = place.hash;
     if (searching ? shown.length : page === section.id) nodes.push(renderSection(section, place ? shown.filter((i) => place.items.includes(i)) : shown, searching, places, place));
   }
   if (page === "home") nodes.push(renderHome());
