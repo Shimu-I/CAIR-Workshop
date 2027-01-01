@@ -45,7 +45,10 @@ textarea.long { min-height: 17rem; }
 .menu-head { display: flex; align-items: center; gap: .6rem; }
 .brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: .8rem; font-size: 1.5rem; line-height: 1.2; font-weight: 600; text-decoration: none; }
 .menu .plain { text-align: left; }
-#nav { display: flex; flex-direction: column; margin: 0 -1.4rem; }
+/* only the page list scrolls; the name, search and buttons stay in view. On a very low screen the whole menu scrolls too. */
+#nav { flex: 1 1 auto; min-height: 9rem; display: flex; flex-direction: column; margin: 0 -1.4rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #8f93a3 #e4e1dc; }
+#nav a { flex: none; }
+.menu-head, #search, .menu-foot { flex: none; }
 #nav a { display: flex; align-items: center; gap: .8rem; padding: .62rem 1.4rem; text-decoration: none; font-weight: 500; font-size: 1.1rem; }
 #nav a::before { content: ""; width: .6rem; height: .6rem; background: #a9acb9; }
 #nav a span { margin-left: auto; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -69,7 +72,7 @@ textarea.long { min-height: 17rem; }
 }
 @media (max-width: 900px) {
   .inner main { padding-bottom: 46vh; }
-  .menu { width: min(19rem, 86vw); }
+  .menu { width: min(19rem, 86vw); height: 100dvh; bottom: auto; overscroll-behavior: contain; }
   .menu-open .shade { display: block; position: fixed; inset: 0; z-index: 6; background: rgb(20 21 31 / .55); }
 }
 
@@ -384,6 +387,7 @@ small { color: var(--soft); font-size: .95rem; }
 @media (max-width: 760px) {
   html { font-size: 87.5%; }
   :root { --bar: 3.4rem; }
+  .menu { gap: 1rem; padding-block: 1rem; }
   .brand { font-size: 1.3rem; }
   .mark { width: 1.9rem; }
   .login .mark { width: 2.6rem; }
