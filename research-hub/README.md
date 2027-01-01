@@ -31,6 +31,9 @@ It prints an `https://….ts.net` address that stays the same and comes back aft
 **A quick temporary link.** `bash share.sh` prints a `trycloudflare.com` address that lasts until you close it.
 It uses `cloudflared` if installed, otherwise Docker.
 
+The password can be a simple number of 5 digits or more. To make up for that, the site accepts only 10 wrong tries a day
+from the internet. After that, sign in on the computer itself or wait a day; devices already signed in keep working.
+
 ## Your data
 
 Everything you add is in `data/`: `hub.db` (SQLite), `pdfs/` and `photos/`. Git ignores this folder, so it is never pushed.

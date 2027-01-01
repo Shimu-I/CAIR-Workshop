@@ -250,9 +250,11 @@ def set_login():
         except ValueError as error:
             print(error)
     while True:
-        first = getpass.getpass("Choose a password (at least 12 characters, hidden while you type): ")
-        if len(first) < 12:
-            print("Too short. This page can be reached from the internet, so make it long.")
+        first = getpass.getpass("Choose a password (5 digits or more, hidden while you type): ")
+        if len(first) < 5:
+            print("Too short. Use at least 5 digits.")
+        elif len(set(first)) == 1 or first in "01234567890" or first in "09876543210":
+            print("That is one of the first numbers anyone would try. Choose a less obvious one.")
         elif first != getpass.getpass("Type it again: "):
             print("Those did not match.")
         else:
@@ -298,6 +300,30 @@ class LoginLimiter:
 
 
 limiter = LoginLimiter()
+DAILY_TRIES = 10
+daily_lock = threading.Lock()
+
+
+def claim_daily_try():
+    """A short number is only safe if guesses are scarce: 10 wrong tries a day from the internet, for everyone together.
+
+    Counted before the check and kept in the database, so neither parallel guesses nor a restart give extra tries.
+    """
+    with daily_lock, db() as con:
+        now = time.time()
+        tries = [t for t in json.loads(get_setting(con, "wrong_tries", "[]")) if t > now - 86400]
+        if len(tries) >= DAILY_TRIES:
+            raise HttpError(429, "Too many wrong tries today. Try again tomorrow, or sign in on the computer that runs the hub.")
+        put_setting(con, "wrong_tries", json.dumps(tries + [now]))
+        return now
+
+
+def release_daily_try(claimed):
+    with daily_lock, db() as con:
+        tries = json.loads(get_setting(con, "wrong_tries", "[]"))
+        if claimed in tries:
+            tries.remove(claimed)
+        put_setting(con, "wrong_tries", json.dumps(tries))
 
 
 # ---------- HTTP ----------
@@ -406,11 +432,17 @@ class Handler(BaseHTTPRequestHandler):
         forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
         address = self.headers.get("CF-Connecting-IP") or forwarded or self.client_address[0]
         attempt = limiter.claim(address)
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        on_this_computer = host in ("127.0.0.1", "localhost") and not any(
+            self.headers.get(h) for h in ("CF-Connecting-IP", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host"))
+        daily = None if on_this_computer else claim_daily_try()
         with db() as con:
             stored, owner = get_setting(con, "password"), get_setting(con, "email")
         password_ok = check_password(password, stored)  # always runs, so timing does not reveal the email
         typed = email.strip().lower().encode()
         email_ok = any([hmac.compare_digest(typed, known.encode()) for known in owner.split()])
+        if daily and (password_ok or not email_ok):
+            release_daily_try(daily)  # only wrong passwords for a real email count, so strangers can't use up the tries
         if not (password_ok and email_ok):
             raise HttpError(401, "Wrong email or password.")
         limiter.release(attempt)
