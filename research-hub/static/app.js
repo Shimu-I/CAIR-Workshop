@@ -664,13 +664,14 @@ function renderSection(section, shown, searching, places = [], place = null) {
   return el("section", { id: section.id, className: `${section.id} ${section.layout || ""}` }, searching ? null : head, node);
 }
 
-// A short fade when another page opens. It does not run while typing in the search box or after saving.
+// A short fade when another page opens, and a slower one when the site opens or is refreshed. It does not run while typing in the search box or after saving.
 let shownPage = "";
-function fadeIn() {
+function fadeIn(first = false) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   for (const node of [$("sections"), $("top")]) {
-    node.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: 380, easing: "ease-out" });
+    node.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: first ? 700 : 380, easing: "ease-out" });
   }
+  if (first) $("menu").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: "ease-out" });
 }
 
 // Draws the menu and the current page, or results from every page while searching.
@@ -761,7 +762,7 @@ async function load() {
     $("login").hidden = true;
     $("app").hidden = false;
     render();
-    if (firstView) showPage();
+    if (firstView) { showPage(); fadeIn(true); }
   } catch (error) {
     $("app").hidden = true;
     document.body.classList.remove("inner");

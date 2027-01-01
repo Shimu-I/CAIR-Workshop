@@ -367,6 +367,10 @@ small { color: var(--soft); font-size: .95rem; }
   .boxes li { grid-template-columns: 1fr auto; }
   .boxes li > input { grid-column: 1 / -1; }
 }
+/* the picture and the sign-in form appear softly when the site opens */
+@keyframes appear { from { opacity: 0; } }
+.backdrop, .login { animation: appear .7s ease-out; }
 @media (prefers-reduced-motion: reduce) {
+  .backdrop, .login { animation: none; }
   .emblem, .stack a, .guide canvas, .menu, #app { transition: none; }
 }
