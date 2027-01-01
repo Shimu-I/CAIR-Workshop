@@ -4,6 +4,7 @@
   python3 hub.py install     set the sign-in and keep the hub running in the background from now on (Linux)
   python3 hub.py             run it in this window instead, on http://127.0.0.1:8700
   python3 hub.py set-login   change the email or password and sign out every device
+  python3 hub.py emails a@x.com b@y.com   choose which emails can sign in
   python3 hub.py uninstall   stop running in the background (your data stays)
 """
 import getpass
@@ -217,12 +218,37 @@ def check_password(password, stored):
     return hmac.compare_digest(hash_password(password, salt), stored)
 
 
+def parse_emails(text):
+    """Split on spaces or commas. All of them share the one password."""
+    emails = list(dict.fromkeys(re.split(r"[\s,;]+", text.strip().lower())))
+    if not 1 <= len(emails) <= 20 or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) for e in emails):
+        raise ValueError("Enter at least one full email address, with a space between each.")
+    return emails
+
+
+def set_emails(*emails):
+    try:
+        found = parse_emails(" ".join(emails))
+    except ValueError as error:
+        sys.exit(str(error))
+    with db() as con:
+        put_setting(con, "email", " ".join(found))
+        con.execute("DELETE FROM sessions")
+    print(f"Saved. {len(found)} email address(es) can sign in.")
+
+
 def set_login():
+    with db() as con:
+        saved = get_setting(con, "email")
+    if saved:
+        print(f"Sign-in emails: {saved}")
     while True:
-        email = input("Your email address: ").strip().lower()
-        if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        typed = input("Email addresses, separated by spaces" + (" (press Enter to keep these): " if saved else ": "))
+        try:
+            emails = parse_emails(typed or saved)
             break
-        print("That does not look like an email address.")
+        except ValueError as error:
+            print(error)
     while True:
         first = getpass.getpass("Choose a password (at least 12 characters, hidden while you type): ")
         if len(first) < 12:
@@ -232,10 +258,10 @@ def set_login():
         else:
             break
     with db() as con:
-        put_setting(con, "email", email)
+        put_setting(con, "email", " ".join(emails))
         put_setting(con, "password", hash_password(first))
         con.execute("DELETE FROM sessions")
-    print("Saved. Only this email and password can sign in. Every device has been signed out.")
+    print("Saved. Only these emails, with this password, can sign in. Every device has been signed out.")
 
 
 def has_login():
@@ -383,7 +409,8 @@ class Handler(BaseHTTPRequestHandler):
         with db() as con:
             stored, owner = get_setting(con, "password"), get_setting(con, "email")
         password_ok = check_password(password, stored)  # always runs, so timing does not reveal the email
-        email_ok = hmac.compare_digest(email.strip().lower().encode(), owner.encode())
+        typed = email.strip().lower().encode()
+        email_ok = any([hmac.compare_digest(typed, known.encode()) for known in owner.split()])
         if not (password_ok and email_ok):
             raise HttpError(401, "Wrong email or password.")
         limiter.release(attempt)
@@ -406,6 +433,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {**{key: get_setting(con, key, default) for key, default in SETTINGS.items()},
                              "pages": json.loads(get_setting(con, "pages", "null")),
                              "own_background": BACKGROUND.is_file(),
+                             "emails": get_setting(con, "email").split(),
                              "items": [public_item(con, r) for r in rows]})
 
     def save_settings(self):
@@ -416,6 +444,16 @@ class Handler(BaseHTTPRequestHandler):
         with db() as con:
             for key, value in values.items():
                 put_setting(con, key, value.strip())
+        self.reply(200, {"ok": True})
+
+    def save_emails(self):
+        try:
+            emails = parse_emails(str(self.read_json().get("emails", "")))
+        except ValueError as error:
+            raise HttpError(400, str(error))
+        with db() as con:
+            put_setting(con, "email", " ".join(emails))
+            con.execute("DELETE FROM sessions WHERE token_hash<>?", (token_hash(self.cookie_token()),))
         self.reply(200, {"ok": True})
 
     def save_pages(self):
@@ -567,6 +605,7 @@ ROUTES = [
     ("PUT", r"/api/items/(\d{1,15})/pdf", Handler.upload_pdf),
     ("DELETE", r"/api/items/(\d{1,15})/pdf", Handler.remove_pdf),
     ("GET", r"/api/deleted", Handler.list_deleted),
+    ("PUT", r"/api/emails", Handler.save_emails),
     ("PUT", r"/api/pages", Handler.save_pages),
     ("PUT", r"/api/background", Handler.save_background),
     ("DELETE", r"/api/background", Handler.reset_background),
@@ -616,6 +655,8 @@ def uninstall():
 
 def main():
     init_db()
+    if sys.argv[1:2] == ["emails"]:
+        return set_emails(*sys.argv[2:])
     commands = {"set-login": set_login, "install": install, "uninstall": uninstall}
     if len(sys.argv) == 2 and sys.argv[1] in commands:
         return commands[sys.argv[1]]()

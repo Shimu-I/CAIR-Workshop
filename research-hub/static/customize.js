@@ -60,6 +60,14 @@ function backgroundPanel() {
     el("label", { htmlFor: "background", textContent: "Choose a picture" }), input);
 }
 
+function emailPanel() {
+  const input = el("textarea", { id: "emails", value: state.emails.join("\n") });
+  return panel("Who can sign in", "One email per line. They all use the same password.",
+    el("button", { textContent: "Save emails", onclick: () => change(() => api("PUT", "/api/emails", { emails: input.value }),
+      "Emails saved. Other devices have been signed out.") }),
+    el("label", { htmlFor: "emails", textContent: "Email addresses" }), input);
+}
+
 function renderCustomize() {
   const pages = el("ul", { className: "lines" }, ...SECTIONS.map((p, i) => line(p.name, p.about,
     small("Up", `Move ${p.name} up`, () => change(() => movePage(p.id, -1)), i === 0),
@@ -90,7 +98,7 @@ function renderCustomize() {
         el("button", { className: "primary", textContent: "Add page", onclick: () => openPageEditor(null) }), pages),
       panel("Home page", "The name, headline, introduction and buttons.",
         el("button", { textContent: "Edit home page", onclick: () => openEditor("settings") })),
-      backgroundPanel(), binPanel));
+      backgroundPanel(), emailPanel(), binPanel));
 }
 
 // ---------- page editor ----------

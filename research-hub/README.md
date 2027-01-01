@@ -5,7 +5,7 @@ It needs Python 3 on Linux or macOS and nothing else.
 
 ## Start
 
-Run this once. It asks for your email and a password, then keeps the hub running in the background:
+Run this once. It asks which emails can sign in and for one password they share, then keeps the hub running in the background:
 
 ```bash
 python3 hub.py install
@@ -13,7 +13,7 @@ python3 hub.py install
 
 It starts with your computer, so you never run it again. Open http://127.0.0.1:8700.
 
-To change the email or password and sign out every device, run `python3 hub.py set-login`.
+Change the emails under **Customize**. To change the password and sign out every device, run `python3 hub.py set-login`.
 On a computer without systemd (macOS), use `python3 hub.py` and keep the window open.
 
 ## Open it from anywhere

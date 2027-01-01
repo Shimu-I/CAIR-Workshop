@@ -598,7 +598,7 @@ async function save(event) {
   editorError("");
   try {
     if (settings) {
-      const { items, pages, ...current } = state;
+      const { items, pages, emails, ...current } = state;
       await api("PUT", "/api/settings", { ...current, ...data });
     }
     else {
