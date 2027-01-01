@@ -2,8 +2,8 @@
 // The Customize page: change the home text, background, pages and form boxes, and bring back deleted things.
 
 const BOX_TYPES = [["text", "Short text"], ["textarea", "Long text"], ["options", "Choices"], ["date", "Date"],
-  ["number", "Number"], ["url", "Link"], ["tags", "Tags"], ["group", "Heading that groups entries"]];
-const FIXED_LOOK = ["workshop", "universities", "papers"]; // these pages have their own layout
+  ["number", "Number"], ["url", "Link"], ["links", "Several links"], ["tags", "Tags"], ["group", "Heading that groups entries"]];
+const FIXED_LOOK = ["workshop", "universities", "papers", "gallery"]; // these pages have their own layout
 const STATUS_NOTE = { workshop: "Completed", papers: "Read and Reading" };
 const newKey = (start) => start + Math.random().toString(36).slice(2, 10);
 const small = (text, label, onclick, disabled = false) => {
@@ -84,7 +84,7 @@ function renderCustomize() {
     }
     for (const item of items) {
       const from = ALL_PAGES.find((p) => p.id === item.section)?.name || "Deleted page";
-      bin.append(line(item.data.title, from, small("Restore", `Restore ${item.data.title}`,
+      bin.append(line(itemName(item), from, small("Restore", `Restore ${itemName(item)}`,
         () => change(() => api("POST", `/api/items/${item.id}/restore`), "Entry restored."))));
     }
     if (!bin.children.length) bin.replaceWith(el("p", { className: "empty", textContent: "Nothing has been deleted." }));
@@ -161,7 +161,7 @@ function openPageEditor(page) {
     editorError("");
     const field = { key: type === "tags" || type === "group" ? type : type === "url" && !has("url") ? "url" : newKey("x_"),
       label: { tags: "Tags", group: "Group", url: "Link" }[type] || "" };
-    if (["textarea", "date", "number", "url"].includes(type)) field.type = type;
+    if (["textarea", "date", "number", "url", "links"].includes(type)) field.type = type;
     if (type === "options") field.options = [];
     fields.push(field);
     editing.dirty = true;

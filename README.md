@@ -31,11 +31,18 @@ The series has 11 hands-on lectures, held weekly on Mondays from 21 December 202
 - [ ] Full paper draft
 - [ ] Paper submitted
 
+## Research Hub (Website)
+
+[`research-hub/`](research-hub/) is the website I built for my research: workshop classes, labs, universities, papers, notes and a photo gallery. It is private and needs a sign-in.
+
+It runs on my own computer, not on GitHub Pages or GitHub Actions, because it needs a server and a database. This repo holds only its code, not my data. [How to run it](research-hub/README.md)
+
 ## Repository Structure
 
 ```text
 Class-Takeaways/   Notes and sheets, one folder per class
 workshop-info/     Official workshop information
+research-hub/      Code of my private research website
 ```
 
 More details: [Call for Applications (PDF)](workshop-info/CAIR_Research_Workshop_Series_Call_for_Applications.pdf)

@@ -4,6 +4,7 @@
 // Keys with a special meaning: title, url, status, deadline, date, tags, group, number.
 const title = (label) => ({ key: "title", label, required: true });
 const url = { key: "url", label: "Link", type: "url", hint: "https://…" };
+const links = { key: "links", label: "More links", type: "links", hint: "One per line, for example:\nhttps://github.com/name\nhttps://linkedin.com/in/name\nProject page https://example.com" };
 const tags = { key: "tags", label: "Tags", hint: "agents, prompt injection" };
 const long = (key, label, hint) => ({ key, label, hint, type: "textarea" });
 const half = (key, label, hint, type) => ({ key, label, hint, type, half: true });
@@ -21,13 +22,14 @@ const DEFAULT_PAGES = [
       long("notes", "My notes"), { ...url, label: "Link to slides or recording" }] },
   { id: "labs", name: "Tech giant labs", one: "lab", layout: "tiles", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
     fields: [title("Lab name"), url, { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
-  { id: "groups", name: "Research labs", one: "research lab", layout: "tiles", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "people", "focus"],
-    fields: [title("Lab or group name"), url, half("host", "University or organisation"), half("people", "People to follow"),
+  { id: "groups", name: "Research labs", one: "research lab", photos: true, layout: "tiles", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "people", "focus"],
+    fields: [title("Lab or group name"), url, links, half("host", "University or organisation"), half("people", "People to follow"),
       { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
-  { id: "universities", name: "Universities", one: "university", about: "Where I might do higher studies, with programs, deadlines and status.", meta: ["program", "country", "people"],
-    fields: [title("University"), url, half("program", "Program"), half("country", "Country"),
+  { id: "universities", name: "Universities", one: "university", photos: true, about: "Where I might do higher studies, with programs, deadlines and status.", meta: ["program", "country", "people"],
+    fields: [title("University"), url, links, half("program", "Program I'm targeting"), half("country", "Country"),
+      half("lab", "Lab I'm targeting"), half("people", "Professors I'm targeting"),
       { ...half("status", "Status"), options: ["Suggested", "Considering", "Preparing", "Applied", "Admitted", "Rejected"] },
-      half("deadline", "Application deadline", "", "date"), { key: "people", label: "Professors to contact" },
+      half("deadline", "Application deadline", "", "date"),
       long("requirements", "Requirements and funding"), long("notes", "My notes")] },
   { id: "papers", name: "Literature review", one: "paper", about: "Papers by topic, with PDFs, key findings, gaps and my take.", meta: ["authors", "year", "venue"], pdf: true, defaults: { status: "To read" },
     fields: [title("Paper title"), url, half("authors", "Authors"), half("group", "Topic", "Groups papers on the page"),
@@ -41,17 +43,26 @@ const DEFAULT_PAGES = [
   { id: "thoughts", name: "Thoughts", one: "post", about: "My own ideas and reflections, written like a blog.", layout: "posts",
     fields: [title("Title"), half("date", "Date", "", "date"), { ...tags, half: true },
       { ...long("body", "Post", "Markdown works: # heading, **bold**, - list, > quote"), big: true }] },
+  { id: "gallery", name: "Photo gallery", one: "photo", about: "Photos from my phone, sorted by the day they were taken.",
+    fields: [{ key: "title", label: "Title" }, half("date", "Date taken", "", "date"), half("time", "Time taken", "", "time"), tags, long("notes", "About this photo")] },
 ];
 
 let ALL_PAGES = DEFAULT_PAGES; // includes deleted ones
 let SECTIONS = DEFAULT_PAGES;
 const pageById = (id) => SECTIONS.find((s) => s.id === id);
 
+// Boxes added to the hub after a page was customized. Removed boxes are still listed as hidden, so they stay removed.
+function withNewFields(fields, defaults = []) {
+  const all = [...fields];
+  defaults.forEach((f, i) => { if (!fields.some((x) => x.key === f.key)) all.splice(i, 0, f); });
+  return all;
+}
+
 function readPages(saved) {
   const base = (id) => DEFAULT_PAGES.find((p) => p.id === id);
   ALL_PAGES = saved
     ? [...saved.map((p) => ({ ...base(p.id), ...p,
-      fields: p.fields.filter((f) => !f.hidden), removed: p.fields.filter((f) => f.hidden) })), ...DEFAULT_PAGES.filter((p) => !saved.some((s) => s.id === p.id))]
+      fields: withNewFields(p.fields, base(p.id)?.fields).filter((f) => !f.hidden), removed: p.fields.filter((f) => f.hidden) })), ...DEFAULT_PAGES.filter((p) => !saved.some((s) => s.id === p.id))]
     : DEFAULT_PAGES;
   SECTIONS = ALL_PAGES.filter((p) => !p.deleted);
 }
@@ -60,7 +71,7 @@ function readPages(saved) {
 function extraFacts(section, data) {
   const built = DEFAULT_PAGES.find((p) => p.id === section.id);
   const known = built ? built.fields.map((f) => f.key) : ["title", "url", "tags", "group", ...(section.layout === "posts" ? ["date"] : [])];
-  return section.fields.filter((f) => f.type !== "textarea" && f.type !== "url" && data[f.key] && !known.includes(f.key))
+  return section.fields.filter((f) => !["textarea", "url", "links"].includes(f.type) && data[f.key] && !known.includes(f.key))
     .map((f) => `${f.label}: ${f.type === "date" ? showDate(data[f.key]) : data[f.key]}`);
 }
 
@@ -195,15 +206,35 @@ function today() {
   return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+// One link per line, with or without a name in front. Well-known sites get their own name.
+const SITES = { "github.com": "GitHub", "linkedin.com": "LinkedIn", "x.com": "X", "twitter.com": "X", "youtube.com": "YouTube",
+  "scholar.google.com": "Google Scholar", "huggingface.co": "Hugging Face", "facebook.com": "Facebook", "arxiv.org": "arXiv" };
+function linkRow(text) {
+  const row = el("div", { className: "more-links" });
+  for (const line of (text || "").split("\n")) {
+    const found = line.match(/https?:\/\/\S+|(?:[\w-]+\.)+[a-z]{2,}(?:\/\S*)?/i);
+    if (!found) continue;
+    const href = /^https?:/i.test(found[0]) ? found[0] : "https://" + found[0];
+    if (!URL.canParse(href)) continue;
+    const host = new URL(href).hostname.replace(/^www\./, "");
+    const site = Object.keys(SITES).find((s) => host === s || host.endsWith("." + s));
+    row.append(external(href, line.slice(0, found.index).replace(/[\s:–-]+$/, "").trim() || SITES[site] || host));
+  }
+  return row.childNodes.length ? row : null;
+}
+
+const itemName = (item) => item.data.title || `Photo from ${showDate(itemDate(item))}`;
 const itemDate = (item) => item.data.date || new Date(item.created * 1000).toISOString().slice(0, 10);
 
 function renderItem(section, item) {
+  if (section.id === "gallery") return renderPhoto(section, item);
   const d = item.data;
   const links = el("div", { className: "links" });
   if (item.pdf) links.append(el("a", { href: `/pdf/${item.id}`, target: "_blank", textContent: "PDF", title: item.pdf }));
   for (const f of section.fields) {
     if (f.type === "url" && f.key !== "url" && /^https?:\/\//i.test(d[f.key] || "")) links.append(external(d[f.key], f.label));
   }
+  const moreLinks = section.fields.filter((f) => f.type === "links").map((f) => linkRow(d[f.key]));
   const edit = el("button", { className: "plain", textContent: "Edit", onclick: () => openEditor(section, item) });
   edit.setAttribute("aria-label", `Edit ${d.title}`);
   links.append(edit);
@@ -246,18 +277,18 @@ function renderItem(section, item) {
       el("div", { className: "top" }, heading, cell([d.program, d.country].filter(Boolean).join(", ")),
         cell(d.deadline ? `Due ${showDate(d.deadline)}` : ""),
         d.status ? el("span", { className: `cell state ${stage}`, textContent: d.status }) : cell(""), links),
-      d.people || extras.length ? el("p", { className: "meta", textContent: [d.people, ...extras].filter(Boolean).join(" · ") }) : null, tagList, photos, more);
+      d.lab || d.people || extras.length ? el("p", { className: "meta", textContent: [d.lab && `Lab: ${d.lab}`, d.people && `Professors: ${d.people}`, ...extras].filter(Boolean).join(" · ") }) : null, ...moreLinks, tagList, photos, more);
   }
   const row = el("div", { className: "row" }, heading, links);
   if (section.id === "workshop") {
     const color = d.status === "Completed" ? paperColor("Read") : paperColor(item === nextClass() ? "Reading" : "");
     const notice = d.notice ? prose(item, "notice") : null;
     notice?.classList.add("notice");
-    return article(Voxels.block(color, 15), el("div", {}, row, meta, notice, photos, more));
+    return article(Voxels.block(color, 15), el("div", {}, row, meta, ...moreLinks, notice, photos, more));
   }
-  if (section.id === "papers") return article(Voxels.block(paperColor(d.status), 15), el("div", {}, row, meta, tagList, photos, more));
-  if (section.layout === "tiles") return article(el("div", { className: "emblem" }, Voxels.emblem(d.title)), row, meta, tagList, photos, more);
-  return article(row, meta, tagList, photos, more);
+  if (section.id === "papers") return article(Voxels.block(paperColor(d.status), 15), el("div", {}, row, meta, ...moreLinks, tagList, photos, more));
+  if (section.layout === "tiles") return article(el("div", { className: "emblem" }, Voxels.emblem(d.title)), row, meta, ...moreLinks, tagList, photos, more);
+  return article(row, meta, ...moreLinks, tagList, photos, more);
 }
 
 // Papers are blocks: pale until opened, light blue while reading, solid blue once read.
@@ -285,6 +316,7 @@ function renderWorkshop() {
 
 function sortItems(section, items) {
   if (section.id === "workshop") return classes().filter((c) => items.includes(c));
+  if (section.id === "gallery") return sortPhotos(items);
   if (section.layout === "posts") return items.sort((a, b) => itemDate(b).localeCompare(itemDate(a)) || b.id - a.id);
   if (section.id === "universities") {
     return items.sort((a, b) => (a.data.deadline || "9999").localeCompare(b.data.deadline || "9999") || a.data.title.localeCompare(b.data.title));
@@ -328,17 +360,19 @@ function renderSection(section, shown, searching) {
   const head = el("div", { className: "section-head" },
     el(searching ? "h2" : "h1", { textContent: section.name }),
     searching || !section.about ? null : el("p", { textContent: section.about }),
-    el("button", { textContent: `Add ${section.one}`, onclick: () => openEditor(section) }));
+    el("div", { className: "head-actions" },
+      section.id === "gallery" ? el("button", { className: "camera", textContent: "Take photo", onclick: () => pickPhotos(true) }) : null,
+      el("button", { textContent: `Add ${section.id === "gallery" ? "photos" : section.one}`, onclick: () => openEditor(section) })));
   const node = el("div", { className: "sheet" }, searching ? head : null);
   if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
   if (section.id === "workshop" && !searching) node.append(renderWorkshop());
   const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
   const groups = new Map();
   for (const item of shown) {
-    const key = grouped ? item.data.group || grouped : "";
+    const key = section.id === "gallery" ? photoMonth(item) : grouped ? item.data.group || grouped : "";
     groups.set(key, [...(groups.get(key) || []), item]);
   }
-  for (const [name, items] of section.id === "workshop" ? groups : [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
     const list = el("div", { className: "items" }, ...items.map((i) => renderItem(section, i)));
     node.append(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
   }
@@ -457,7 +491,7 @@ function toast(message, action, run) {
 // ---------- photos ----------
 
 // Shrinks a photo on this device and re-saves it as JPEG, which also drops its location data.
-async function shrinkPhoto(file, shape = null) { // shape: width divided by height, to crop to
+async function shrinkPhoto(file, shape = null, size = 2000) { // shape: width divided by height, to crop to
   let bitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -466,7 +500,7 @@ async function shrinkPhoto(file, shape = null) { // shape: width divided by heig
   }
   const width = shape ? Math.min(bitmap.width, bitmap.height * shape) : bitmap.width;
   const height = shape ? width / shape : bitmap.height;
-  const scale = Math.min(1, 2000 / Math.max(width, height));
+  const scale = Math.min(1, size / Math.max(width, height));
   const canvas = el("canvas", { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#fff"; // behind transparent images
@@ -483,6 +517,7 @@ function photoStrip(item) {
     const image = el("img", { src: `/photo/${id}`, alt: `Photo ${i + 1} of ${item.data.title}`, loading: "lazy" });
     return el("button", { onclick: () => {
       const full = $("viewer").querySelector("img");
+      $("viewer-info").replaceChildren();
       full.src = image.src;
       full.alt = image.alt;
       $("viewer").showModal();
@@ -542,7 +577,7 @@ function buildField(field, value) {
     if (value && !options.some(([v]) => v === value)) options.push([value, value]); // a choice that was renamed or removed
     input = el("select", { id }, el("option", { value: "", textContent: field.empty || "Not set" }),
       ...options.map(([v, text]) => el("option", { value: v, textContent: text })));
-  } else if (field.type === "textarea") {
+  } else if (field.type === "textarea" || field.type === "links") {
     input = el("textarea", { id, className: field.big ? "long" : "", placeholder: field.hint || "" });
   } else {
     input = el("input", { id, type: field.type || "text", placeholder: field.hint || "" });
@@ -554,6 +589,7 @@ function buildField(field, value) {
 }
 
 function openEditor(section, item = null) {
+  if (section.id === "gallery" && !item) return pickPhotos();
   const pageChoices = SECTIONS.map((s) => [s.id, s.name]);
   const settings = section === "settings" || section === "notices";
   const fields = section === "notices" ? [{ ...long("workshop_notice", "Notices", "- one notice per line"), big: true }] : settings ? [title("Page name"),
@@ -567,6 +603,7 @@ function openEditor(section, item = null) {
   editing = { section, item, settings, dirty: false, photos: [], removed: new Set() };
   $("editor-title").textContent = section === "notices" ? "Edit notice board" : settings ? "Edit home page" : `${item ? "Edit" : "Add"} ${section.one}`;
   $("fields").replaceChildren(...fields.map((f) => buildField(f, values[f.key])));
+  if (section.id === "gallery" && item.photos[0]) $("fields").prepend(el("img", { className: "editing-photo", src: `/photo/${item.photos[0]}/preview`, alt: "" }));
   if (section.pdf) {
     $("fields").append(el("div", { className: "field" },
       el("label", { htmlFor: "f-pdf", textContent: item?.pdf ? "Replace PDF" : "PDF" }),
@@ -636,7 +673,7 @@ async function remove() {
     await api("DELETE", `/api/items/${item.id}`);
     $("editor").close();
     await load();
-    toast(`Deleted "${item.data.title}".`, "Undo", async () => {
+    toast(`Deleted "${itemName(item)}".`, "Undo", async () => {
       try { await api("POST", `/api/items/${item.id}/restore`); await load(); } catch (error) { toast(error.message); }
     });
   } catch (error) { editorError(error.message); }

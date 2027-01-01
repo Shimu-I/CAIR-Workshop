@@ -1,6 +1,6 @@
 # Research Hub
 
-A private site with a page each for the CAIR workshop classes, labs, universities, papers (with PDFs), notes and posts. You edit everything through forms.
+A private site with a page each for the CAIR workshop classes, labs, universities, papers (with PDFs), notes, posts and photos. You edit everything through forms.
 It needs Python 3 on Linux or macOS and nothing else.
 
 ## Start
@@ -38,6 +38,8 @@ from the internet. After that, sign in on the computer itself or wait a day; dev
 
 Everything you add is in `data/`: `hub.db` (SQLite), `pdfs/` and `photos/`. Git ignores this folder, so it is never pushed.
 To back up, stop the hub and copy `data/`.
+
+Gallery photos are saved in `data/photos/` as `2026-12-21_15-45_….jpg`, named by when they were taken.
 
 Deleting an entry hides it and offers Undo; it stays in the database, along with its PDF.
 

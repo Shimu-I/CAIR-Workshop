@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -31,7 +32,7 @@ PORT = int(os.environ.get("HUB_PORT", "8700"))
 PDFS = DATA / "pdfs"
 PHOTOS = DATA / "photos"
 BACKGROUND = DATA / "background.jpg"  # replaces static/hero.webp when present
-BUILT_IN = {"workshop", "labs", "groups", "universities", "papers", "notes", "thoughts"}
+BUILT_IN = {"workshop", "labs", "groups", "universities", "papers", "notes", "thoughts", "gallery"}
 SESSION_SECONDS = 90 * 86400
 MAX_JSON = 2 * 1024 * 1024
 MAX_PHOTO = 15 * 1024 * 1024
@@ -39,6 +40,7 @@ MAX_PDF = 95 * 1024 * 1024  # Cloudflare's free tunnel rejects bodies over 100 M
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/gallery.js": ("gallery.js", "text/javascript; charset=utf-8"),
     "/customize.js": ("customize.js", "text/javascript; charset=utf-8"),
     "/voxels.js": ("voxels.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -103,6 +105,7 @@ def put_setting(con, key, value):
 def init_db():
     PDFS.mkdir(parents=True, exist_ok=True)
     PHOTOS.mkdir(exist_ok=True)
+    (PHOTOS / "previews").mkdir(exist_ok=True)
     with db() as con:
         con.executescript(SCHEMA)
         now = time.time()
@@ -139,7 +142,7 @@ def find_item(con, item_id, include_deleted=False):
     return row
 
 
-def clean_fields(raw):
+def clean_fields(raw, need_title=True):
     if not isinstance(raw, dict) or len(raw) > 30:
         raise HttpError(400, "Invalid entry.")
     data = {}
@@ -148,11 +151,15 @@ def clean_fields(raw):
             raise HttpError(400, "Invalid field.")
         if value.strip():
             data[key] = value.strip()
-    if not data.get("title"):
+    if need_title and not data.get("title"):
         raise HttpError(400, "A name or title is required.")
     if "url" in data and not re.match(r"https?://[^\s]+$", data["url"], re.I):
         raise HttpError(400, "Links must start with http:// or https://")
     return data
+
+
+def preview_path(path):
+    return path.parent / "previews" / path.name
 
 
 def clean_pages(raw):
@@ -549,9 +556,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(201, item)
 
     def update(self, item_id):
-        data = clean_fields(self.read_json().get("data"))
+        raw = self.read_json().get("data")
         with db() as con:
-            find_item(con, item_id)
+            # Gallery photos are uploaded without a title; it can be added later.
+            data = clean_fields(raw, need_title=find_item(con, item_id)["section"] != "gallery")
             con.execute("UPDATE items SET data=?, updated=? WHERE id=?",
                         (json.dumps(data), time.time(), item_id))
             item = public_item(con, find_item(con, item_id))
@@ -624,6 +632,27 @@ class Handler(BaseHTTPRequestHandler):
                                    (item_id, stored, time.time())).lastrowid
         self.reply(201, {"id": photo_id})
 
+    def add_to_gallery(self):
+        """One photo becomes one gallery entry. The page reads when it was taken and sends that along."""
+        try:
+            taken = datetime.strptime(self.headers.get("X-Taken", ""), "%Y-%m-%dT%H:%M")
+        except ValueError:
+            taken = datetime.now()
+        stored = f"{taken:%Y-%m-%d_%H-%M}_{secrets.token_hex(6)}.jpg"
+        self.receive_file(PHOTOS / stored, MAX_PHOTO, lambda start: start.startswith(b"\xff\xd8\xff"), "a JPEG photo")
+        now, data = time.time(), {"date": f"{taken:%Y-%m-%d}", "time": f"{taken:%H:%M}"}
+        with db() as con:
+            item_id = con.execute("INSERT INTO items (section,data,created,updated) VALUES ('gallery',?,?,?)",
+                                  (json.dumps(data), now, now)).lastrowid
+            photo_id = con.execute("INSERT INTO photos (item_id,file,created) VALUES (?,?,?)", (item_id, stored, now)).lastrowid
+        self.reply(201, {"id": item_id, "photo": photo_id})
+
+    def save_preview(self, photo_id):
+        with db() as con:
+            path = PHOTOS / self.find_photo(con, photo_id)["file"]
+        self.receive_file(preview_path(path), MAX_PHOTO, lambda start: start.startswith(b"\xff\xd8\xff"), "a JPEG photo")
+        self.reply(200, {"ok": True})
+
     def find_photo(self, con, photo_id):
         row = con.execute("SELECT * FROM photos WHERE id=?", (photo_id,)).fetchone()
         if not row:
@@ -636,12 +665,18 @@ class Handler(BaseHTTPRequestHandler):
             row = self.find_photo(con, photo_id)
             con.execute("DELETE FROM photos WHERE id=?", (photo_id,))
         (PHOTOS / row["file"]).unlink(missing_ok=True)
+        preview_path(PHOTOS / row["file"]).unlink(missing_ok=True)
         self.close_connection = True
         self.reply(200, {"ok": True})
 
-    def read_photo(self, photo_id):
+    def read_preview(self, photo_id):
+        self.read_photo(photo_id, preview=True)
+
+    def read_photo(self, photo_id, preview=False):
         with db() as con:
             path = PHOTOS / self.find_photo(con, photo_id)["file"]
+        if preview and preview_path(path).is_file():
+            path = preview_path(path)
         if not path.is_file():
             raise HttpError(404, "That photo is missing from the photos folder.")
         self.reply(200, path.read_bytes(), "image/jpeg", cache="private, max-age=3600")
@@ -671,7 +706,10 @@ ROUTES = [
     ("DELETE", r"/api/background", Handler.reset_background),
     ("POST", r"/api/items/(\d{1,15})/photos", Handler.upload_photo),
     ("DELETE", r"/api/photos/(\d{1,15})", Handler.delete_photo),
+    ("POST", r"/api/gallery", Handler.add_to_gallery),
+    ("PUT", r"/api/photos/(\d{1,15})/preview", Handler.save_preview),
     ("GET", r"/photo/(\d{1,15})", Handler.read_photo),
+    ("GET", r"/photo/(\d{1,15})/preview", Handler.read_preview),
     ("GET", r"/pdf/(\d{1,15})", Handler.read_pdf),
     ("PUT", r"/api/settings", Handler.save_settings),
     ("POST", r"/api/logout", Handler.logout),
