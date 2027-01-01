@@ -221,7 +221,7 @@ def check_password(password, stored):
 def parse_emails(text):
     """Split on spaces or commas. All of them share the one password."""
     emails = list(dict.fromkeys(re.split(r"[\s,;]+", text.strip().lower())))
-    if not 1 <= len(emails) <= 20 or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) for e in emails):
+    if not 1 <= len(emails) <= 20 or not all(e.isprintable() and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) for e in emails):
         raise ValueError("Enter at least one full email address, with a space between each.")
     return emails
 
@@ -237,12 +237,13 @@ def set_emails(*emails):
     print(f"Saved. {len(found)} email address(es) can sign in.")
 
 
-def set_login():
+def set_login(ask_emails=True):
     with db() as con:
         saved = get_setting(con, "email")
     if saved:
         print(f"Sign-in emails: {saved}")
-    while True:
+        emails = saved.split()
+    while ask_emails or not saved:
         typed = input("Email addresses, separated by spaces" + (" (press Enter to keep these): " if saved else ": "))
         try:
             emails = parse_emails(typed or saved)
@@ -656,7 +657,7 @@ SERVICE = Path.home() / ".config/systemd/user/research-hub.service"
 def install():
     """Run in the background through systemd: starts with the computer and restarts if it stops."""
     if not has_login():
-        set_login()
+        set_login(ask_emails=False)  # only asks for emails when none are saved
     quoted = [str(p).replace("%", "%%") for p in (sys.executable, ROOT / "hub.py")]
     SERVICE.parent.mkdir(parents=True, exist_ok=True)
     SERVICE.write_text(f"""[Unit]
