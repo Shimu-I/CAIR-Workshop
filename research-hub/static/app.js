@@ -1,7 +1,7 @@
 "use strict";
 
 // The pages the hub starts with. Changes made on the Customize page are saved in the database and win over these.
-// Keys with a special meaning: title, url, status, deadline, date, tags, group, number, priority, star.
+// Keys with a special meaning: title, url, status, deadline, date, tags, group, number, priority, star, checklist, followup, related.
 const title = (label) => ({ key: "title", label, required: true });
 const url = { key: "url", label: "Link", type: "url", hint: "https://…" };
 const links = { key: "links", label: "More links", type: "links", hint: "One per line, for example:\nhttps://github.com/name\nhttps://linkedin.com/in/name\nProject page https://example.com" };
@@ -11,6 +11,12 @@ const half = (key, label, hint, type) => ({ key, label, hint, type, half: true }
 
 const priority = half("priority", "My priority", "1 comes first", "number");
 const group = (things) => half("group", "Group", `Groups ${things} on the page, in order of the number in front`);
+
+// Entries on other pages that belong together. Stored as their numbers; each side shows the other.
+const related = (label) => ({ key: "related", label, type: "refs" });
+const checklist = { ...long("checklist", "Application checklist", "- [ ] makes a tick box") };
+const CHECKLIST = ["CV", "Statement of purpose", "Transcript", "English test (IELTS or TOEFL)", "Recommendation letters",
+  "Application fee or fee waiver", "Funding or scholarship"].map((t) => `- [ ] ${t}`).join("\n");
 
 const DEFAULT_PAGES = [
   { id: "workshop", name: "CAIR workshop", one: "class", pdf: true, photos: true,
@@ -22,6 +28,7 @@ const DEFAULT_PAGES = [
       long("preparation", "My preparation for this class", "- [ ] makes a tick box"),
       long("given", "What they gave", "Slides, tasks, links"),
       long("output", "Output", "- [ ] what I have to make"),
+      long("evidence", "What I can show from this", "One line for my CV or an email, for example: wrote a one-page review of ReAct"),
       long("notes", "My notes"), { ...url, label: "Link to slides or recording" }] },
   { id: "labs", name: "Tech giant labs", one: "lab", layout: "tiles", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
     fields: [title("Lab name"), url, { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
@@ -33,12 +40,25 @@ const DEFAULT_PAGES = [
       half("lab", "Lab I'm targeting"), half("people", "Professors I'm targeting"),
       { ...half("status", "Status"), options: ["Suggested", "Considering", "Preparing", "Applied", "Admitted", "Rejected"] },
       half("deadline", "Application deadline", "", "date"),
-      long("requirements", "Requirements and funding"), long("notes", "My notes")] },
+      long("requirements", "Requirements and funding"), checklist, long("notes", "My notes")] },
+  { id: "opportunities", name: "Opportunities", one: "opportunity", about: "Internships, remote programs, funded PhDs and summer schools, nearest deadline first.", meta: ["host", "country", "funding"],
+    defaults: { status: "Found", checklist: "- [ ] Check that I'm eligible\n- [ ] CV\n- [ ] Statement or cover letter" },
+    fields: [title("Opportunity"), url, links, { ...half("group", "Type"), options: ["PhD", "Internship", "Remote program", "Research assistant", "Summer school", "Workshop or event", "Scholarship", "Other"] },
+      { ...half("status", "Status"), options: ["Found", "Preparing", "Applied", "Accepted", "Rejected", "Not for me"] },
+      half("deadline", "Deadline", "", "date"), half("host", "Who runs it"), half("country", "Where"), half("funding", "Funding or cost"),
+      related("Professors, labs and universities"), long("requirements", "Who can apply"), checklist, tags, long("notes", "My notes")] },
+  { id: "professors", name: "Professors", one: "professor", about: "Who I want to work with, what I read, when I emailed and when to follow up.", meta: ["host", "country"],
+    defaults: { status: "To read" },
+    fields: [title("Professor"), url, links, half("host", "University"), half("country", "Country"), half("email", "Email"),
+      { ...half("status", "Status"), options: ["To read", "Ready to email", "Emailed", "Followed up", "Replied", "Not now"] },
+      half("emailed", "Emailed on", "", "date"), half("followup", "Follow up on", "", "date"), related("Labs and universities"),
+      long("read", "Their papers I read, and what I'd say"), long("reply", "Their reply"), tags, long("notes", "My notes")] },
   { id: "papers", name: "Literature review", one: "paper", about: "Papers by topic, with PDFs, key findings, gaps and my take.", meta: ["authors", "year", "venue"], pdf: true, defaults: { status: "To read" },
     fields: [title("Paper title"), url, half("authors", "Authors"), half("group", "Topic", "Groups papers on the page"),
       half("year", "Year"), half("venue", "Venue"),
       { ...half("status", "Status"), options: ["To read", "Reading", "Read"] }, { ...tags, half: true },
       long("problem", "Problem", "What question does it answer?"), long("method", "Method"),
+      related("Professors, labs and universities"),
       long("findings", "Key findings"), long("gaps", "Limitations and gaps", "What could I work on?"),
       long("notes", "My take"), { ...long("bibtex", "BibTeX", "Optional. Paste it here and the empty boxes are filled in when you save") }] },
   { id: "notes", name: "Notes", one: "note", about: "Study and class notes to come back to.", layout: "posts", pdf: true,
@@ -74,7 +94,7 @@ function readPages(saved) {
 function extraFacts(section, data) {
   const built = DEFAULT_PAGES.find((p) => p.id === section.id);
   const known = built ? built.fields.map((f) => f.key) : ["title", "url", "tags", "group", ...(section.layout === "posts" ? ["date"] : [])];
-  return section.fields.filter((f) => !["textarea", "url", "links"].includes(f.type) && data[f.key] && !known.includes(f.key))
+  return section.fields.filter((f) => !["textarea", "url", "links", "refs"].includes(f.type) && data[f.key] && !known.includes(f.key))
     .map((f) => `${f.label}: ${f.type === "date" ? showDate(data[f.key]) : data[f.key]}`);
 }
 
@@ -178,18 +198,20 @@ function markdown(source) {
 // ---------- page ----------
 
 // Rendered text whose tick boxes save straight away.
-function prose(item, key) {
+function prose(item, key, changed = () => {}) {
   const node = el("div", { className: "prose", innerHTML: markdown(item.data[key]) });
   node.onchange = async (event) => {
     const input = event.target, lines = item.data[key].replace(/\r/g, "").split("\n"), row = input.dataset.row;
     lines[row] = lines[row].replace(/\[[ xX]\]/, input.checked ? "[x]" : "[ ]");
     const before = item.data;
     item.data = { ...before, [key]: lines.join("\n") };
+    changed();
     try {
       await api("PUT", `/api/items/${item.id}`, { data: item.data });
     } catch (error) {
       item.data = before;
       input.checked = !input.checked;
+      changed();
       toast(error.status === 401 ? "You were signed out. Reload the page to sign in." : error.message);
     }
   };
@@ -207,6 +229,69 @@ function showDate(value) {
 function today() {
   const now = new Date();
   return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+const daysUntil = (date) => Math.round((new Date(date + "T00:00") - new Date(today() + "T00:00")) / 86400000);
+function inDays(date) {
+  const n = daysUntil(date);
+  return n === 0 ? "today" : n === 1 ? "tomorrow" : n === -1 ? "yesterday" : n > 0 ? `in ${n} days` : `${-n} days ago`;
+}
+const addDays = (n) => { const d = new Date(today() + "T12:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const dueText = (date) => `Due ${showDate(date)} (${daysUntil(date) < 0 ? "passed" : inDays(date)})`;
+
+// ---------- entries that belong together ----------
+
+const refIds = (text = "") => text.split(",").map(Number).filter(Boolean);
+const LINKABLE = ["professors", "groups", "labs", "universities"];
+function relatedTo(item) {
+  const ids = refIds(item.data.related);
+  return state.items.filter((i) => i.id !== item.id && pageById(i.section) && (ids.includes(i.id) || refIds(i.data.related).includes(item.id)));
+}
+
+// One line per page, for example "Papers: AgentDojo (Read)".
+function relatedRows(item) {
+  const found = relatedTo(item);
+  return SECTIONS.filter((s) => found.some((i) => i.section === s.id)).map((s) => {
+    const row = el("p", { className: "related" }, el("span", { textContent: s.name + ":" }));
+    for (const i of found.filter((x) => x.section === s.id)) {
+      row.append(el("a", { href: `#item-${i.id}`, textContent: itemName(i) + (["papers", "professors", "opportunities"].includes(s.id) && i.data.status ? ` (${i.data.status})` : "") }));
+    }
+    return row;
+  });
+}
+
+// Type a name, pick it from the list, and it becomes a chip that can be removed.
+function refsInput(field, id, value) {
+  const stored = el("input", { type: "hidden", value: value || "" });
+  stored.dataset.key = field.key;
+  const choices = new Map();
+  for (const i of state.items) {
+    const page = pageById(i.section);
+    if (page && LINKABLE.includes(i.section) && i.section !== editing.section.id) choices.set(`${itemName(i)} · ${page.name}`, i.id);
+  }
+  const chips = el("div", { className: "chips" });
+  const draw = () => chips.replaceChildren(...refIds(stored.value).map((n) => state.items.find((i) => i.id === n)).filter(Boolean).map((i) => {
+    const remove = el("button", { type: "button", className: "chip", textContent: `${itemName(i)} ✕`, onclick: () => {
+      stored.value = refIds(stored.value).filter((n) => n !== i.id).join(",");
+      editing.dirty = true;
+      draw();
+      input.focus();
+    } });
+    remove.setAttribute("aria-label", `Remove ${itemName(i)}`);
+    return remove;
+  }));
+  const list = el("datalist", { id: id + "-list" }, ...[...choices.keys()].sort().map((name) => el("option", { value: name })));
+  const input = el("input", { id, autocomplete: "off", placeholder: "Type a name and pick it from the list" });
+  input.setAttribute("list", list.id);
+  input.oninput = () => {
+    const pick = choices.get(input.value);
+    if (!pick) return;
+    stored.value = [...new Set([...refIds(stored.value), pick])].join(",");
+    input.value = "";
+    draw();
+  };
+  draw();
+  return el("div", {}, chips, input, list, stored);
 }
 
 // One link per line, with or without a name in front. Well-known sites get their own name.
@@ -246,19 +331,22 @@ function renderItem(section, item) {
     links.append(mark);
   }
   if (ranked(section)) links.append(starButton(item));
+  if (section.id === "professors") links.append(...contactButtons(item));
   links.append(edit);
 
   const facts = section.meta ? section.meta.map((k) => d[k]).filter(Boolean) : [];
   if (section.id === "papers" && d.status) facts.push(d.status);
   if (section.layout === "posts") facts.push(showDate(d.date || item.created));
   if (section.id === "workshop") facts.push(d.date ? showDate(d.date) : "Date not set", item === nextClass() ? "Next class" : d.status);
+  if (section.id === "opportunities") facts.push(d.deadline && dueText(d.deadline), d.status);
+  if (section.id === "professors") facts.push(d.status, d.emailed && `Emailed ${showDate(d.emailed)}`, d.followup && `Follow up ${showDate(d.followup)} (${inDays(d.followup)})`, d.email);
   const extras = extraFacts(section, d);
   facts.push(...extras);
-  const meta = facts.length ? el("p", { className: "meta", textContent: facts.join(" · ") }) : null;
+  const meta = facts.length ? el("p", { className: "meta", textContent: facts.filter(Boolean).join(" · ") }) : null;
 
   const detail = el("div", { className: "detail" });
   for (const field of section.fields) {
-    if (field.type !== "textarea" || field.key === "notice" || !d[field.key]) continue;
+    if (field.type !== "textarea" || ["notice", "checklist"].includes(field.key) || !d[field.key]) continue;
     if (field.key === "bibtex") { detail.append(bibtexBlock(d.bibtex)); continue; }
     if (field.key !== "body") detail.append(el("h4", { textContent: field.label }));
     detail.append(prose(item, field.key));
@@ -269,6 +357,7 @@ function renderItem(section, item) {
       el("summary", { textContent: section.layout === "posts" ? "Read" : section.id === "workshop" ? "Details" : "Notes" }), detail);
     more.ontoggle = () => openIds[more.open ? "add" : "delete"](item.id);
   }
+  const checks = section.fields.some((f) => f.key === "checklist") && d.checklist ? checklistBox(item) : null;
   const tagRow = el("div", { className: "tags" });
   for (const tag of splitTags(d.tags)) {
     tagRow.append(el("button", { className: "plain tag", textContent: "#" + tag,
@@ -279,14 +368,16 @@ function renderItem(section, item) {
   const heading = el("h3", {}, d.url ? external(d.url, name) : name);
   const tagList = tagRow.childNodes.length ? tagRow : null;
   const photos = item.photos.length ? photoStrip(item) : null;
-  const article = (...parts) => el("article", { className: "item", id: `item-${item.id}` }, ...parts);
+  // Blocks and classes keep their text in a column of its own, so these rows go inside it.
+  const wraps = section.id === "workshop" || section.id === "papers", extrasBelow = [...relatedRows(item), checks];
+  const article = (...parts) => el("article", { className: "item", id: `item-${item.id}` }, ...parts, ...(wraps ? [] : extrasBelow));
 
   if (section.id === "universities") {
     const cell = (text) => el("span", { className: "cell", textContent: text || "" });
     const stage = { Preparing: "active", Applied: "active", Admitted: "done" }[d.status] || "";
     return article(
       el("div", { className: "top" }, heading, cell([d.program, d.country].filter(Boolean).join(", ")),
-        cell(d.deadline ? `Due ${showDate(d.deadline)}` : ""),
+        cell(d.deadline ? dueText(d.deadline) : ""),
         d.status ? el("span", { className: `cell state ${stage}`, textContent: d.status }) : cell(""), links),
       d.ranking ? el("p", { className: "meta", textContent: d.ranking }) : null,
       d.lab || d.people || extras.length ? el("p", { className: "meta", textContent: [d.lab && `Lab: ${d.lab}`, d.people && `Professors: ${d.people}`, ...extras].filter(Boolean).join(" · ") }) : null, ...moreLinks, tagList, photos, more);
@@ -296,11 +387,41 @@ function renderItem(section, item) {
     const color = d.status === "Completed" ? paperColor("Read") : paperColor(item === nextClass() ? "Reading" : "");
     const notice = d.notice ? prose(item, "notice") : null;
     notice?.classList.add("notice");
-    return article(Voxels.block(color, 15), el("div", {}, row, meta, ...moreLinks, notice, photos, more));
+    return article(Voxels.block(color, 15), el("div", {}, row, meta, ...moreLinks, notice, photos, more, ...extrasBelow));
   }
-  if (section.id === "papers") return article(Voxels.block(paperColor(d.status), 15), el("div", {}, row, meta, ...moreLinks, tagList, photos, more));
+  if (section.id === "papers") return article(Voxels.block(paperColor(d.status), 15), el("div", {}, row, meta, ...moreLinks, tagList, photos, more, ...extrasBelow));
   if (section.layout === "tiles") return article(el("div", { className: "emblem" }, Voxels.emblem(d.title)), row, meta, ...moreLinks, tagList, photos, more);
   return article(row, meta, ...moreLinks, tagList, photos, more);
+}
+
+// Tick boxes with a count, for example "Application checklist: 2 of 7 done".
+function checklistBox(item) {
+  const key = `list-${item.id}`, summary = el("summary");
+  const count = () => {
+    const boxes = item.data.checklist.match(/^\s*[-*+]\s+\[[ xX]\]/gm) || [], done = boxes.filter((b) => /x\]/i.test(b)).length;
+    summary.textContent = `Application checklist: ${done} of ${boxes.length} done`;
+  };
+  count();
+  const node = el("details", { open: openIds.has(key) }, summary, el("div", { className: "detail" }, prose(item, "checklist", count)));
+  node.ontoggle = () => openIds[node.open ? "add" : "delete"](key);
+  return node;
+}
+
+// The next step for a professor: emailed, followed up, replied. The follow-up date is set two weeks ahead and can be edited.
+function contactButtons(item) {
+  const step = (text, changes, message) => {
+    const button = el("button", { className: "plain", textContent: text });
+    button.setAttribute("aria-label", `${text}: ${item.data.title}`);
+    button.onclick = async () => { if (await saveChange(item, changes, button)) toast(message); };
+    return button;
+  };
+  const replied = step("Mark replied", { status: "Replied", followup: "" }, "Marked as replied. Press Edit to write down the reply.");
+  const { status } = item.data;
+  if (status === "Emailed") return [step("Mark followed up", { status: "Followed up", followup: "" }, "Marked as followed up."), replied];
+  if (status === "Followed up") return [replied];
+  if (status === "Replied" || status === "Not now") return [];
+  const date = addDays(14);
+  return [step("Mark emailed", { status: "Emailed", emailed: today(), followup: date }, `Follow-up set for ${showDate(date)}. Change it with Edit.`)];
 }
 
 // Papers are blocks: pale until opened, light blue while reading, solid blue once read.
@@ -357,10 +478,11 @@ function starButton(item) {
   button.setAttribute("aria-pressed", on);
   button.onclick = async () => {
     const y = window.scrollY;
-    if (!await saveChange(item, { star: on ? "" : "starred" }, button)) return;
+    const list = !on && !item.data.checklist && pageById(item.section).id === "universities" && pageById(item.section).fields.some((f) => f.key === "checklist");
+    if (!await saveChange(item, { star: on ? "" : "starred", ...(list ? { checklist: CHECKLIST } : {}) }, button)) return;
     window.scrollTo(0, y); // the entry moves, the page stays where it was
     document.querySelector(`#item-${item.id} .star`)?.focus({ preventScroll: true });
-    toast(on ? `Star removed from "${item.data.title}".` : `"${item.data.title}" is now on top.`);
+    toast(on ? `Star removed from "${item.data.title}".` : `"${item.data.title}" is now on top${list ? ", with an application checklist" : ""}.`);
   };
   return button;
 }
@@ -390,7 +512,43 @@ function sortItems(section, items) {
   if (ranked(section)) {
     return items.sort((a, b) => (Number(a.data.priority) || Infinity) - (Number(b.data.priority) || Infinity) || (a.data.deadline || "9999").localeCompare(b.data.deadline || "9999") || a.data.title.localeCompare(b.data.title));
   }
+  if (section.id === "opportunities") { // open ones by deadline, then those without one, then passed ones
+    const when = (i) => (!i.data.deadline ? "8" : i.data.deadline < today() ? "9" : "") + (i.data.deadline || "");
+    return items.sort((a, b) => when(a).localeCompare(when(b)) || a.data.title.localeCompare(b.data.title));
+  }
+  if (section.id === "professors") { // follow-ups first
+    return items.sort((a, b) => (a.data.followup || "9").localeCompare(b.data.followup || "9") || a.data.title.localeCompare(b.data.title));
+  }
   return items.sort((a, b) => a.data.title.localeCompare(b.data.title));
+}
+
+// Everything with a date that still needs me: deadlines, follow-ups and the next class.
+const FINISHED = ["Applied", "Admitted", "Accepted", "Rejected", "Not for me"];
+function upcoming() {
+  const rows = [], add = (item, date, what) => rows.push({ item, date, what });
+  for (const item of state.items) {
+    const { deadline, status, followup } = item.data;
+    if (!pageById(item.section)) continue;
+    if (deadline >= today() && !FINISHED.includes(status)) add(item, deadline, item.section === "opportunities" ? item.data.group || "Opportunity" : "Application deadline");
+    if (item.section === "professors" && followup && !["Replied", "Not now"].includes(status)) add(item, followup, "Follow up by email");
+  }
+  const next = nextClass();
+  if (next?.data.date) add(next, next.data.date, next.data.date < today() ? "Class: mark it completed, or change its date" : "CAIR class");
+  // A university and an opportunity that are linked often share one deadline. Show it once.
+  return rows.filter(({ item, date }) => !(item.section === "universities" && rows.some((r) => r.item.section === "opportunities" && r.date === date && relatedTo(r.item).includes(item))))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function renderWeek() {
+  const rows = upcoming().filter((r) => daysUntil(r.date) <= 75), week = rows.filter((r) => daysUntil(r.date) <= 7);
+  const later = rows.slice(week.length, week.length + 6);
+  const list = (items) => el("ul", {}, ...items.map(({ item, date, what }) => el("li", { className: daysUntil(date) <= 7 ? "soon" : "" },
+    el("strong", { textContent: inDays(date) }),
+    el("div", {}, el("a", { href: `#item-${item.id}`, textContent: item.section === "workshop" && item.data.number ? `Class ${item.data.number}: ${item.data.title}` : itemName(item) }),
+      el("p", { className: "meta", textContent: `${what} · ${showDate(date)}` })))));
+  return el("section", { className: "week" }, el("h2", { textContent: "This week" }),
+    week.length ? list(week) : el("p", { className: "meta", textContent: "Nothing due in the next 7 days." }),
+    later.length ? el("h3", { textContent: "Coming up" }) : null, later.length ? list(later) : null);
 }
 
 // Each menu item is a page. The address is #papers for a page, or #item-12 for one entry on its page.
@@ -422,6 +580,7 @@ function currentPlace(places) {
 
 function showPage() {
   const item = linkedItem();
+  if (item?.section === "professors" && !pickProfessors([item]).length) Object.assign(only, { country: "", host: "" });
   if (item) openIds.add(item.id);
   renderSections();
   window.scrollTo(0, 0);
@@ -450,17 +609,40 @@ function placePicker(places, place) {
   return el("label", { className: "place" }, "Country", pick);
 }
 
+// Professors can be narrowed down by country, by university, or by both.
+const only = { country: "", host: "" };
+const pickProfessors = (items) => items.filter((i) => Object.entries(only).every(([key, value]) => !value || i.data[key] === value));
+function professorPickers(all) {
+  const picker = (key, label, items, every) => {
+    const names = [...new Set(items.map((i) => i.data[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const pick = el("select", { id: "only-" + key }, el("option", { value: "", textContent: `${every} (${items.length})` }),
+      ...names.map((name) => el("option", { value: name, textContent: `${name} (${items.filter((i) => i.data[key] === name).length})` })));
+    pick.value = only[key];
+    pick.onchange = () => {
+      only[key] = pick.value;
+      if (!pickProfessors(all).length) only.host = ""; // the chosen university is in another country
+      renderSections();
+      $(pick.id).focus();
+    };
+    return el("label", { className: "place" }, label, pick);
+  };
+  return el("div", { className: "pickers" }, picker("country", "Country", all, "All countries"),
+    picker("host", "University", all.filter((i) => !only.country || i.data.country === only.country), "All universities"));
+}
+
 function renderSection(section, shown, searching, places = [], place = null) {
   // On its own page the heading sits on the artwork; everything else goes on a solid sheet.
   const head = el("div", { className: "section-head" },
     el(searching ? "h2" : "h1", { textContent: place ? `${section.name}: ${place.name}` : section.name }),
     searching || !section.about ? null : el("p", { textContent: section.about }),
     place ? placePicker(places, place) : null,
+    section.id === "professors" && !searching && shown.length ? professorPickers(shown) : null,
     el("div", { className: "head-actions" },
       section.id === "gallery" ? el("button", { className: "camera", textContent: "Take photo", onclick: () => pickPhotos(true) }) : null,
       section.id === "papers" && !searching ? el("button", { textContent: "Import Excel", onclick: pickSheet }) : null,
       el("button", { textContent: `Add ${section.id === "gallery" ? "photos" : section.one}`, onclick: () => openEditor(section) })));
   const node = el("div", { className: "sheet" }, searching ? head : null);
+  if (section.id === "professors" && !searching) shown = pickProfessors(shown);
   if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
   if (section.id === "workshop" && !searching) node.append(renderWorkshop());
   const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
@@ -491,7 +673,8 @@ function renderSections() {
   const searching = words.length > 0;
   const page = searching ? "search" : currentPage();
   const matches = (item) => {
-    const text = (Object.values(item.data).join(" ") + " " + (item.pdf || "")).toLowerCase();
+    const { related, ...words_in } = item.data;
+    const text = (Object.values(words_in).join(" ") + " " + (item.pdf || "")).toLowerCase();
     return words.every((w) => text.includes(w));
   };
   const menuLink = (id, name, count) => {
@@ -504,13 +687,15 @@ function renderSections() {
   for (const section of SECTIONS) {
     const all = state.items.filter((i) => i.section === section.id);
     const shown = sortItems(section, all.filter(matches));
+    // A choice that no longer fits anyone, for example after an edit, is cleared.
+    if (section.id === "professors" && !pickProfessors(all).length) Object.assign(only, { country: "", host: "" });
     const places = !searching && page === section.id ? placesOf(section) : [], place = places.length ? currentPlace(places) : null;
     menu.push(menuLink(section.id, section.name, section.id === "workshop" && !searching
       ? `${all.filter((i) => i.data.status === "Completed").length}/${all.length}` : shown.length));
     if (place) view = place.hash;
     if (searching ? shown.length : page === section.id) nodes.push(renderSection(section, place ? shown.filter((i) => place.items.includes(i)) : shown, searching, places, place));
   }
-  if (page === "home") nodes.push(renderHome());
+  if (page === "home") nodes.push(renderWeek(), renderHome());
   if (page === "customize") nodes.push(renderCustomize());
   if (!nodes.length) nodes.push(el("p", { className: "empty", textContent: "No matches. Try a different word." }));
   $("nav").replaceChildren(...menu);
@@ -541,9 +726,6 @@ function render() {
   $("menu-add").onclick = () => openEditor(target.menu);
   const papers = state.items.filter((i) => i.section === "papers" && pageById("papers"));
   const count = (s) => papers.filter((p) => p.data.status === s).length;
-  const next = state.items
-    .filter((i) => pageById(i.section) && i.data.deadline >= today() && !["Applied", "Admitted", "Rejected"].includes(i.data.status))
-    .sort((a, b) => a.data.deadline.localeCompare(b.data.deadline))[0];
   const stack = papers.length ? el("div", { className: "stack" }) : "";
   const order = ["Read", "Reading"];
   const rank = (p) => (order.indexOf(p.data.status) + 1) || 3;
@@ -554,15 +736,8 @@ function render() {
     stack.append(link);
   }
   const lines = papers.length ? [`${count("Read")} of ${papers.length} papers read` + (count("Reading") ? `, ${count("Reading")} in progress` : "")] : [];
-  if (next) lines.push(`Next deadline: ${next.data.title}, ${showDate(next.data.deadline)}`);
-  const upcoming = nextClass();
   $("progress").replaceChildren(stack, ...lines.map((text) => el("p", { textContent: text })));
-  $("progress").hidden = !papers.length && !lines.length && !upcoming;
-  if (upcoming) {
-    const { number, title: topic, date } = upcoming.data;
-    $("progress").append(el("p", {}, "Next CAIR class: ",
-      el("a", { href: `#item-${upcoming.id}`, textContent: `${number ? number + ", " : ""}${topic}` }), date ? `, ${showDate(date)}` : ""));
-  }
+  $("progress").hidden = !papers.length;
   renderSections();
 }
 
@@ -683,6 +858,7 @@ const editorError = (text) => { $("editor").querySelector(".error").textContent 
 
 function buildField(field, value) {
   const id = "f-" + field.key;
+  if (field.type === "refs") return el("div", { className: "field" }, el("label", { htmlFor: id, textContent: field.label }), refsInput(field, id, value));
   let input;
   if (field.options) {
     const options = field.options.map((o) => (Array.isArray(o) ? o : [o, o]));
@@ -748,7 +924,7 @@ async function save(event) {
   editorError("");
   try {
     if (settings) {
-      const { items, pages, emails, ...current } = state;
+      const { items, pages, emails, backup, ...current } = state;
       await api("PUT", "/api/settings", { ...current, ...data });
     }
     else {
@@ -769,6 +945,7 @@ async function save(event) {
       }
     }
     $("editor").close();
+    if (section.id === "professors" && !pickProfessors([{ data }]).length) Object.assign(only, { country: "", host: "" });
     await load();
     if (!settings && !$("search").value) { // show where it went
       const places = placesOf(section), mine = places.find((p) => p.name === countryOf({ data }));

@@ -5,6 +5,7 @@
   python3 hub.py             run it in this window instead, on http://127.0.0.1:8700
   python3 hub.py set-login   change the email or password and sign out every device
   python3 hub.py emails a@x.com b@y.com   choose which emails can sign in
+  python3 hub.py backup      make today's backup now (the running hub does this every day by itself)
   python3 hub.py uninstall   stop running in the background (your data stays)
 """
 import getpass
@@ -31,10 +32,13 @@ from sheets import SheetError, read_table
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("HUB_DATA", ROOT / "data"))
 PORT = int(os.environ.get("HUB_PORT", "8700"))
+# The daily copy goes to the home folder, outside the project. A test copy of the hub keeps its own.
+BACKUPS = Path(os.environ.get("HUB_BACKUPS") or (DATA / "backups" if "HUB_DATA" in os.environ else Path.home() / "research-hub-backups"))
+KEEP_BACKUPS = 14
 PDFS = DATA / "pdfs"
 PHOTOS = DATA / "photos"
 BACKGROUND = DATA / "background.jpg"  # replaces static/hero.webp when present
-BUILT_IN = {"workshop", "labs", "groups", "universities", "papers", "notes", "thoughts", "gallery"}
+BUILT_IN = {"workshop", "labs", "groups", "universities", "opportunities", "professors", "papers", "notes", "thoughts", "gallery"}
 SESSION_SECONDS = 90 * 86400
 MAX_JSON = 2 * 1024 * 1024
 MAX_SHEET = 10 * 1024 * 1024
@@ -152,6 +156,64 @@ def init_db():
                     shutil.copyfile(pdf, PDFS / stored)
                 con.execute("INSERT INTO items (section,data,pdf_file,pdf_name,created,updated) VALUES (?,?,?,?,?,?)",
                             (section, json.dumps(item), stored, pdf.name if stored else None, now, now))
+
+
+# ---------- backup ----------
+
+def backup_days():
+    return sorted(p for p in BACKUPS.glob("hub-????-??-??.db"))
+
+
+def backup():
+    """Copy the database to hub-<today>.db, and every PDF and photo that is not in the backup yet."""
+    files = BACKUPS / "files"
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    BACKUPS.chmod(0o700)
+    for folder in (PDFS, PHOTOS, PHOTOS / "previews"):
+        target = files / folder.relative_to(DATA)
+        target.mkdir(parents=True, exist_ok=True)
+        for path in folder.iterdir():
+            copy = target / path.name
+            if path.is_file() and path.suffix != ".part" and not (copy.exists() and copy.stat().st_size == path.stat().st_size):
+                shutil.copy2(path, copy)
+    if BACKGROUND.is_file():
+        shutil.copy2(BACKGROUND, files / BACKGROUND.name)
+    # The database comes last and appears only when complete, so a dated file always means a finished backup.
+    final = BACKUPS / f"hub-{datetime.now():%Y-%m-%d}.db"
+    temp = final.with_suffix(".part")
+    temp.unlink(missing_ok=True)
+    source, copy = sqlite3.connect(DATA / "hub.db", timeout=15), sqlite3.connect(temp)
+    try:
+        source.backup(copy)
+        with copy:
+            copy.execute("DELETE FROM sessions")  # devices sign in again after a restore
+    finally:
+        source.close()
+        copy.close()
+    temp.chmod(0o600)
+    temp.replace(final)
+    for old in backup_days()[:-KEEP_BACKUPS]:
+        old.unlink()
+    return final
+
+
+def backup_daily():
+    """Runs beside the server. Checks every hour, so a computer that was off catches up."""
+    while True:
+        try:
+            if not (BACKUPS / f"hub-{datetime.now():%Y-%m-%d}.db").exists():
+                backup()
+        except (OSError, sqlite3.Error) as error:
+            print(f"Backup failed: {error}", file=sys.stderr, flush=True)
+        time.sleep(3600)
+
+
+def backup_status():
+    try:
+        days = backup_days()
+    except OSError:
+        days = []
+    return {"last": days[-1].stem[4:] if days else "", "folder": str(BACKUPS)}
 
 
 def public_item(con, row):
@@ -524,7 +586,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY id").fetchall()
             self.reply(200, {**{key: get_setting(con, key, default) for key, default in SETTINGS.items()},
                              "pages": json.loads(get_setting(con, "pages", "null")),
-                             "own_background": BACKGROUND.is_file(),
+                             "own_background": BACKGROUND.is_file(), "backup": backup_status(),
                              "emails": get_setting(con, "email").split(),
                              "items": [public_item(con, r) for r in rows]})
 
@@ -800,6 +862,8 @@ def main():
     init_db()
     if sys.argv[1:2] == ["emails"]:
         return set_emails(*sys.argv[2:])
+    if sys.argv[1:] == ["backup"]:
+        return print(f"Saved {backup()}")
     commands = {"set-login": set_login, "install": install, "uninstall": uninstall}
     if len(sys.argv) == 2 and sys.argv[1] in commands:
         return commands[sys.argv[1]]()
@@ -814,6 +878,7 @@ def main():
     except OSError:
         sys.exit(f"Port {PORT} is in use. The hub may already be running: http://127.0.0.1:{PORT}")
     print(f"Research Hub is running at http://127.0.0.1:{PORT}  (Ctrl+C stops it)", flush=True)
+    threading.Thread(target=backup_daily, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

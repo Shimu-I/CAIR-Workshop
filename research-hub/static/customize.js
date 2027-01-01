@@ -68,6 +68,13 @@ function emailPanel() {
     el("label", { htmlFor: "emails", textContent: "Email addresses" }), input);
 }
 
+function backupPanel() {
+  const { last, folder } = state.backup;
+  return panel("Backup", `A copy is saved every day in ${folder}. Each of the last 14 days is kept.`, null,
+    el("p", { textContent: last ? `Last backup: ${showDate(last)}.` : "No backup yet. The first one is made within an hour." }),
+    el("p", { className: "meta", textContent: "It is on the same computer, so also copy that folder to a USB drive or private cloud folder sometimes." }));
+}
+
 function renderCustomize() {
   const pages = el("ul", { className: "lines" }, ...SECTIONS.map((p, i) => line(p.name, p.about,
     small("Up", `Move ${p.name} up`, () => change(() => movePage(p.id, -1)), i === 0),
@@ -100,7 +107,7 @@ function renderCustomize() {
         el("button", { textContent: "Edit home page", onclick: () => openEditor("settings") })),
       panel("Paper categories", "The words that decide which category a new or imported paper gets. Papers you already have stay where they are.",
         el("button", { textContent: "Edit categories", onclick: () => openEditor("topics") })),
-      backgroundPanel(), emailPanel(), binPanel));
+      backgroundPanel(), emailPanel(), backupPanel(), binPanel));
 }
 
 // ---------- page editor ----------
@@ -139,7 +146,7 @@ function openPageEditor(page) {
       choices = el("div", { className: "choices" }, text,
         el("small", { textContent: "One choice per line." + (needed ? ` Keep ${needed}: the progress blocks count them.` : "") }));
     }
-    return el("li", {}, name, el("span", { textContent: BOX_TYPES.find(([t]) => t === type)?.[1] || "Short text" }),
+    return el("li", {}, name, el("span", { textContent: type === "refs" ? "Links to other entries" : BOX_TYPES.find(([t]) => t === type)?.[1] || "Short text" }),
       el("div", { className: "line-actions" }, small("Up", `Move ${field.label} up`, () => move(-1), i === 0),
         small("Down", `Move ${field.label} down`, () => move(1), i === fields.length - 1),
         field.key === "title" ? el("small", { textContent: "Always needed" }) : small("Remove", `Remove ${field.label}`, () => {

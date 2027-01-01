@@ -1,6 +1,7 @@
 # Research Hub
 
-A private site with a page each for the CAIR workshop classes, labs, universities, papers (with PDFs), notes, posts and photos. You edit everything through forms.
+A private site with a page each for the CAIR workshop classes, labs, universities, opportunities, professors, papers (with PDFs), notes, posts and photos. You edit everything through forms.
+The full user manual is in the [main README](../README.md#user-manual).
 It needs Python 3 on Linux or macOS and nothing else.
 
 ## Start
@@ -43,7 +44,9 @@ anything is saved. Change the categories and their words under **Customize**.
 ## Your data
 
 Everything you add is in `data/`: `hub.db` (SQLite), `pdfs/` and `photos/`. Git ignores this folder, so it is never pushed.
-To back up, stop the hub and copy `data/`.
+
+The running hub copies everything to `~/research-hub-backups` once a day and keeps the last 14 days. To restore, see the
+[main README](../README.md#backup-and-restore). `HUB_BACKUPS` changes the folder.
 
 Gallery photos are saved in `data/photos/` as `2026-12-21_15-45_….jpg`, named by when they were taken.
 

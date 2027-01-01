@@ -54,7 +54,9 @@ textarea.long { min-height: 17rem; }
 #nav a[aria-current]::before { background: #fff; }
 #nav a[aria-current] span { color: #fff; }
 .place { display: flex; align-items: center; gap: .7rem; font-weight: 600; margin-bottom: 1rem; }
-.place select { width: auto; max-width: 100%; }
+.place select { width: auto; max-width: 100%; min-width: 0; }
+.pickers { display: flex; flex-wrap: wrap; gap: 0 1.5rem; max-width: 100%; }
+.pickers .place { min-width: 0; max-width: 100%; }
 .menu-foot { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
 .menu-foot .dark { width: 100%; margin-bottom: .7rem; }
 #app { display: flex; flex-direction: column; min-height: 100vh; transition: padding-left .25s; }
@@ -105,7 +107,7 @@ textarea.long { min-height: 17rem; }
 /* pages */
 main { flex: 1; width: 100%; container-type: inline-size; }
 main > section, main > .empty { max-width: 92rem; margin: 0 var(--gutter); }
-.guide { margin-block: 3rem 45vh !important; }
+.guide { margin-block: 1.5rem 45vh !important; }
 .sheet { background: var(--paper); border: 1px solid #a9a9b0; padding: 1.6rem; }
 /* 24.2% of the width is where the island's top row of stone ends, so the reader sits on the sheet */
 .inner .section-head { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; min-height: max(15rem, 24.2cqi); width: 54cqi; padding: 1.5rem 0; }
@@ -122,6 +124,25 @@ main > section:has(.sheet .section-head) { margin-top: 2rem; }
 .sheet > .empty { margin: 0; }
 main > .empty { margin-top: 2rem; }
 .sheet > .topic:first-child { margin-top: 0; }
+
+/* home: what needs me soon */
+.week { background: var(--white); border: 1px solid var(--line); padding: 1.4rem 1.6rem; margin-top: 3rem !important; }
+.week h2 { font-size: 1.9rem; }
+.week h3 { font-size: 1.25rem; margin-top: 1.4rem; }
+.week ul { list-style: none; margin: .6rem 0 0; padding: 0; }
+.week li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: .2rem 1rem; align-items: baseline; padding: .65rem 0; border-top: 1px solid var(--line); }
+.week li strong { color: var(--soft); font-weight: 600; }
+.week li.soon strong { color: var(--blue); }
+.week a { font-weight: 600; overflow-wrap: anywhere; }
+.week .meta { margin: 0; }
+
+/* entries that belong together */
+.related { display: flex; flex-wrap: wrap; gap: .1rem .9rem; margin: .4rem 0 0; font-size: 1rem; line-height: 1.45; }
+.related span { color: var(--soft); }
+.related a { overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chips:not(:empty) { margin-bottom: .5rem; }
+.chip { padding: .25rem .6rem; font-size: .95rem; text-align: left; }
 
 /* home: what each page is for */
 .guide { background: var(--white); border: 1px solid var(--line); }
@@ -316,6 +337,10 @@ small { color: var(--soft); font-size: .95rem; }
 }
 @media (max-width: 760px) {
   .workshop-top { grid-template-columns: 1fr; }
+  .week { padding: 1rem; margin-top: 1.5rem !important; }
+  .week li { grid-template-columns: 1fr; }
+  .opportunities .row, .professors .row { flex-wrap: wrap; }
+  .professors .item h3 { flex-basis: 100%; }
   .guide a { padding: 1rem; gap: .2rem 1rem; }
   .guide span { grid-column: 2; text-align: left; font-weight: 600; }
   .climb { border-right: 0; border-bottom: 1px solid var(--line); padding: 1.1rem; }
