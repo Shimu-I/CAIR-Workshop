@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+from publish import PUBLIC, PublishError, publish
 from sheets import SheetError, read_table
 
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +37,9 @@ PORT = int(os.environ.get("HUB_PORT", "8700"))
 BACKUPS = Path(os.environ.get("HUB_BACKUPS") or (DATA if "HUB_DATA" in os.environ else ROOT) / "backups")
 BACKUP_EVERY = 7  # days
 KEEP_BACKUPS = 8
+# The Git project that basic information is sent to. A test copy of the hub has none unless HUB_REPO names one.
+REPO = Path(os.environ["HUB_REPO"]) if "HUB_REPO" in os.environ else None if "HUB_DATA" in os.environ else ROOT.parent
+PUBLISH_CHECK = int(os.environ.get("HUB_PUBLISH_CHECK", "300"))  # seconds
 PDFS = DATA / "pdfs"
 PHOTOS = DATA / "photos"
 BACKGROUND = DATA / "background.jpg"  # replaces static/hero.webp when present
@@ -227,6 +231,56 @@ def backup_status():
     except OSError:
         days = []
     return {"last": days[-1].stem[4:] if days else "", "folder": str(BACKUPS)}
+
+
+# ---------- automatic GitHub update ----------
+
+publish_now = threading.Event()
+
+
+def can_publish():
+    return bool(REPO and (REPO / ".git").exists())
+
+
+def publish_status(con):
+    return {"possible": can_publish(), "on": get_setting(con, "publish") == "on",
+            "last": float(get_setting(con, "publish_last", "0")), "problem": get_setting(con, "publish_problem")}
+
+
+def publish_if_changed(seen):
+    """Send the basic information when it changed and editing has paused. Returns what was sent last."""
+    with db() as con:
+        if get_setting(con, "publish") != "on":
+            return None
+        rows = con.execute("SELECT section,data,updated,deleted FROM items").fetchall()
+    latest = max((max(r["updated"], r["deleted"] or 0) for r in rows), default=0)
+    if time.time() - latest < min(120, PUBLISH_CHECK):
+        return seen
+    items = [(r["section"], json.loads(r["data"])) for r in rows if not r["deleted"] and r["section"] in {*PUBLIC, "workshop"}]
+    now = json.dumps(items, sort_keys=True)
+    if now == seen:
+        return seen
+    problem, sent = "", False
+    try:
+        sent = publish(REPO, items)
+    except (PublishError, OSError) as error:
+        problem, now = str(error), None  # try again at the next check
+    with db() as con:
+        put_setting(con, "publish_problem", problem)
+        if sent:
+            put_setting(con, "publish_last", str(time.time()))
+    return now
+
+
+def publish_loop():
+    seen = None
+    while True:
+        try:
+            seen = publish_if_changed(seen)
+        except Exception as error:  # never stop the loop, and never stop the hub
+            print(f"GitHub update failed: {error}", file=sys.stderr, flush=True)
+        publish_now.wait(PUBLISH_CHECK)
+        publish_now.clear()
 
 
 def public_item(con, row):
@@ -599,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY id").fetchall()
             self.reply(200, {**{key: get_setting(con, key, default) for key, default in SETTINGS.items()},
                              "pages": json.loads(get_setting(con, "pages", "null")),
-                             "own_background": BACKGROUND.is_file(), "backup": backup_status(),
+                             "own_background": BACKGROUND.is_file(), "backup": backup_status(), "publish": publish_status(con),
                              "emails": get_setting(con, "email").split(),
                              "items": [public_item(con, r) for r in rows]})
 
@@ -611,6 +665,16 @@ class Handler(BaseHTTPRequestHandler):
         with db() as con:
             for key, value in values.items():
                 put_setting(con, key, value.strip())
+        self.reply(200, {"ok": True})
+
+    def save_publish(self):
+        on = self.read_json().get("on")
+        if not isinstance(on, bool) or (on and not can_publish()):
+            raise HttpError(400, "This copy of the hub is not inside a Git project.")
+        with db() as con:
+            put_setting(con, "publish", "on" if on else "")
+            put_setting(con, "publish_problem", "")
+        publish_now.set()
         self.reply(200, {"ok": True})
 
     def save_emails(self):
@@ -819,6 +883,7 @@ ROUTES = [
     ("DELETE", r"/api/items/(\d{1,15})/pdf", Handler.remove_pdf),
     ("GET", r"/api/deleted", Handler.list_deleted),
     ("PUT", r"/api/emails", Handler.save_emails),
+    ("PUT", r"/api/publish", Handler.save_publish),
     ("PUT", r"/api/pages", Handler.save_pages),
     ("PUT", r"/api/background", Handler.save_background),
     ("DELETE", r"/api/background", Handler.reset_background),
@@ -892,6 +957,8 @@ def main():
         sys.exit(f"Port {PORT} is in use. The hub may already be running: http://127.0.0.1:{PORT}")
     print(f"Research Hub is running at http://127.0.0.1:{PORT}  (Ctrl+C stops it)", flush=True)
     threading.Thread(target=backup_weekly, daemon=True).start()
+    if can_publish():
+        threading.Thread(target=publish_loop, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

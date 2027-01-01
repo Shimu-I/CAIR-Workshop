@@ -75,6 +75,17 @@ function backupPanel() {
     el("p", { className: "meta", textContent: "It is on the same disk as the hub, so also copy that folder to a USB drive or private cloud folder sometimes." }));
 }
 
+function publishPanel() {
+  const { possible, on, last, problem } = state.publish;
+  if (!possible) return "";
+  return panel("Automatic GitHub update", on ? "On. Changes are sent a few minutes after you save them." : "Off. Nothing is sent to GitHub.",
+    el("button", { textContent: on ? "Turn off" : "Turn on", onclick: () => change(() => api("PUT", "/api/publish", { on: !on }), on ? "Automatic update is off." : "Automatic update is on.") }),
+    el("p", { textContent: "Sent, and visible to everyone: class progress, and the names, links and basic facts of papers, labs and universities." }),
+    el("p", { textContent: "Stays on this computer: photos, PDFs, notes, thoughts, professors, opportunities, application status, stars, priorities and your emails. Add the tag private to keep a paper or lab out." }),
+    last ? el("p", { className: "meta", textContent: `Last sent: ${new Date(last * 1000).toLocaleString()}.` }) : null,
+    problem ? el("p", { className: "error", textContent: problem }) : null);
+}
+
 function renderCustomize() {
   const pages = el("ul", { className: "lines" }, ...SECTIONS.map((p, i) => line(p.name, p.about,
     small("Up", `Move ${p.name} up`, () => change(() => movePage(p.id, -1)), i === 0),
@@ -107,7 +118,7 @@ function renderCustomize() {
         el("button", { textContent: "Edit home page", onclick: () => openEditor("settings") })),
       panel("Paper categories", "The words that decide which category a new or imported paper gets. Papers you already have stay where they are.",
         el("button", { textContent: "Edit categories", onclick: () => openEditor("topics") })),
-      backgroundPanel(), emailPanel(), backupPanel(), binPanel));
+      backgroundPanel(), emailPanel(), backupPanel(), publishPanel(), binPanel));
 }
 
 // ---------- page editor ----------

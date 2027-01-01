@@ -930,7 +930,7 @@ async function save(event) {
   editorError("");
   try {
     if (settings) {
-      const { items, pages, emails, backup, ...current } = state;
+      const { items, pages, emails, backup, publish, ...current } = state;
       await api("PUT", "/api/settings", { ...current, ...data });
     }
     else {

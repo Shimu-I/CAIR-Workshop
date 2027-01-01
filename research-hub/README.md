@@ -45,6 +45,9 @@ anything is saved. Change the categories and their words under **Customize**.
 Everything you add is in `data/`: `hub.db` (SQLite), `pdfs/` and `photos/`. Git ignores this folder, so it is never pushed.
 The running hub copies it to `backups/` once a week, which Git also ignores.
 
+**Customize > Automatic GitHub update** is off at first. When on, it pushes class progress and a basic list of papers, labs and
+universities. Photos, PDFs, notes and plans are never sent.
+
 Gallery photos are saved in `data/photos/` as `2026-12-21_15-45_….jpg`, named by when they were taken.
 
 Deleting an entry hides it and offers Undo; it stays in the database, along with its PDF.
