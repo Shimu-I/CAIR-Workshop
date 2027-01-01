@@ -1,0 +1,655 @@
+"use strict";
+
+// Each section lists its form fields. To add a field, add one line here; nothing else changes.
+// Keys used by the page itself: title, url, status, deadline, date, tags, group.
+const title = (label) => ({ key: "title", label, required: true });
+const url = { key: "url", label: "Link", type: "url", hint: "https://…" };
+const tags = { key: "tags", label: "Tags", hint: "agents, prompt injection" };
+const long = (key, label, hint) => ({ key, label, hint, type: "textarea" });
+const half = (key, label, hint, type) => ({ key, label, hint, type, half: true });
+
+const SECTIONS = [
+  { id: "workshop", name: "CAIR workshop", one: "class", pdf: true, photos: true,
+    about: "All 11 classes: what they gave, what I prepared, notices and my output.", defaults: { status: "Upcoming" },
+    fields: [title("Class topic"), half("number", "Class number", "", "number"), half("date", "Date", "", "date"),
+      { ...half("status", "Status"), options: ["Upcoming", "Completed", "Postponed"] },
+      half("group", "Phase", "Groups classes on the page"),
+      long("notice", "Notifications", "Room change, deadline, announcement. Shown in blue until you clear it."),
+      long("preparation", "My preparation for this class", "- [ ] makes a tick box"),
+      long("given", "What they gave", "Slides, tasks, links"),
+      long("output", "Output", "- [ ] what I have to make"),
+      long("notes", "My notes"), { ...url, label: "Link to slides or recording" }] },
+  { id: "labs", name: "Tech giant labs", one: "lab", about: "Research teams at the big AI companies, with links to visit them.", meta: ["focus"],
+    fields: [title("Lab name"), url, { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
+  { id: "groups", name: "Research labs", one: "research lab", about: "University and nonprofit groups working on agents and AI safety.", meta: ["host", "people", "focus"],
+    fields: [title("Lab or group name"), url, half("host", "University or organisation"), half("people", "People to follow"),
+      { key: "focus", label: "What they work on" }, tags, long("notes", "My notes")] },
+  { id: "universities", name: "Universities", one: "university", about: "Where I might do higher studies, with programs, deadlines and status.", meta: ["program", "country", "people"],
+    fields: [title("University"), url, half("program", "Program"), half("country", "Country"),
+      { ...half("status", "Status"), options: ["Suggested", "Considering", "Preparing", "Applied", "Admitted", "Rejected"] },
+      half("deadline", "Application deadline", "", "date"), { key: "people", label: "Professors to contact" },
+      long("requirements", "Requirements and funding"), long("notes", "My notes")] },
+  { id: "papers", name: "Literature review", one: "paper", about: "Papers by topic, with PDFs, key findings, gaps and my take.", meta: ["authors", "year", "venue"], pdf: true, defaults: { status: "To read" },
+    fields: [title("Paper title"), url, half("authors", "Authors"), half("group", "Topic", "Groups papers on the page"),
+      half("year", "Year"), half("venue", "Venue"),
+      { ...half("status", "Status"), options: ["To read", "Reading", "Read"] }, { ...tags, half: true },
+      long("problem", "Problem", "What question does it answer?"), long("method", "Method"),
+      long("findings", "Key findings"), long("gaps", "Limitations and gaps", "What could I work on?"),
+      long("notes", "My take")] },
+  { id: "notes", name: "Notes", one: "note", about: "Study and class notes to come back to.", dated: true, pdf: true,
+    fields: [title("Title"), { ...long("body", "Note", "Markdown works: # heading, **bold**, - list, > quote"), big: true }, tags] },
+  { id: "thoughts", name: "Thoughts", one: "post", about: "My own ideas and reflections, written like a blog.", dated: true,
+    fields: [title("Title"), half("date", "Date", "", "date"), { ...tags, half: true },
+      { ...long("body", "Post", "Markdown works: # heading, **bold**, - list, > quote"), big: true }] },
+];
+
+const $ = (id) => document.getElementById(id);
+let state = { title: "", eyebrow: "", headline: "", intro: "", workshop_notice: "", items: [] };
+let openIds = new Set();
+let editing = null;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== ""));
+  return node;
+}
+
+async function api(method, path, body, headers = {}) {
+  let response;
+  const isFile = body instanceof Blob;
+  try {
+    response = await fetch(path, {
+      method, headers: { "X-Hub": "1", ...headers },
+      body: isFile ? body : body && JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Can't reach the hub. Check that it is still running on your computer.");
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(result.error || "The hub returned an error. Try again.");
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+
+// ---------- Markdown: escape everything first, then add a small set of tags ----------
+
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function inline(text) {
+  return text.split(/(`[^`]+`)/).map((part, i) => {
+    if (i % 2) return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+    // Links are split out so emphasis rules never touch the address.
+    return part.split(/(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>)]+)/).map((bit, j) => {
+      if (j % 2) {
+        const match = bit.match(/^\[([^\]]+)\]\((.+)\)$/);
+        return `<a href="${escapeHtml(match ? match[2] : bit)}" target="_blank" rel="noopener">${escapeHtml(match ? match[1] : bit)}</a>`;
+      }
+      return escapeHtml(bit)
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*(\S(?:.*?\S)?)\*/g, "<em>$1</em>");
+    }).join("");
+  }).join("");
+}
+
+// "- [ ] task" becomes a tick box that remembers which line it came from.
+function listItem(text, row) {
+  const box = text.match(/^\[([ xX])\]\s+(.*)/);
+  if (!box) return `<li>${inline(text)}</li>`;
+  return `<li class="task"><label><input type="checkbox" data-row="${row}"${box[1] === " " ? "" : " checked"}><span>${inline(box[2])}</span></label></li>`;
+}
+
+function markdown(source) {
+  const html = [];
+  let block = null; // { type: "p" | "ul" | "ol" | "blockquote", lines: [] }
+  let code = null;
+  const flush = () => {
+    if (!block) return;
+    const { type, lines } = block;
+    html.push(type === "ul" || type === "ol"
+      ? `<${type}>${lines.map((l, i) => listItem(l, block.rows[i])).join("")}</${type}>`
+      : `<${type}>${lines.map(inline).join(type === "p" ? "<br>" : " ")}</${type}>`);
+    block = null;
+  };
+  let row = -1;
+  const add = (type, line) => {
+    if (block?.type !== type) { flush(); block = { type, lines: [], rows: [] }; }
+    block.lines.push(line);
+    block.rows.push(row);
+  };
+  for (const line of source.replace(/\r/g, "").split("\n")) {
+    row++;
+    let m;
+    if (/^\s*```/.test(line)) {
+      if (code) { html.push(`<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`); code = null; }
+      else { flush(); code = []; }
+    } else if (code) code.push(line);
+    else if (!line.trim()) flush();
+    else if ((m = line.match(/^#{1,6}\s+(.*)/))) { flush(); html.push(`<h5>${inline(m[1])}</h5>`); }
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); html.push("<hr>"); }
+    else if ((m = line.match(/^\s*[-*+]\s+(.*)/))) add("ul", m[1]);
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) add("ol", m[1]);
+    else if ((m = line.match(/^\s*>\s?(.*)/))) add("blockquote", m[1]);
+    else if (block && block.type !== "p" && /^\s/.test(line)) block.lines[block.lines.length - 1] += " " + line.trim();
+    else add("p", line.trim());
+  }
+  if (code) html.push(`<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`);
+  flush();
+  return html.join("");
+}
+
+// ---------- page ----------
+
+// Rendered text whose tick boxes save straight away.
+function prose(item, key) {
+  const node = el("div", { className: "prose", innerHTML: markdown(item.data[key]) });
+  node.onchange = async (event) => {
+    const input = event.target, lines = item.data[key].replace(/\r/g, "").split("\n"), row = input.dataset.row;
+    lines[row] = lines[row].replace(/\[[ xX]\]/, input.checked ? "[x]" : "[ ]");
+    const before = item.data;
+    item.data = { ...before, [key]: lines.join("\n") };
+    try {
+      await api("PUT", `/api/items/${item.id}`, { data: item.data });
+    } catch (error) {
+      item.data = before;
+      input.checked = !input.checked;
+      toast(error.status === 401 ? "You were signed out. Reload the page to sign in." : error.message);
+    }
+  };
+  return node;
+}
+
+const splitTags = (text = "") => text.split(",").map((t) => t.trim()).filter(Boolean);
+const external = (href, text) => el("a", { href, target: "_blank", rel: "noopener", textContent: text });
+
+function showDate(value) {
+  const date = typeof value === "number" ? new Date(value * 1000) : new Date(value + "T00:00");
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function today() {
+  const now = new Date();
+  return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+const itemDate = (item) => item.data.date || new Date(item.created * 1000).toISOString().slice(0, 10);
+
+function renderItem(section, item) {
+  const d = item.data;
+  const links = el("div", { className: "links" });
+  if (item.pdf) links.append(el("a", { href: `/pdf/${item.id}`, target: "_blank", textContent: "PDF", title: item.pdf }));
+  const edit = el("button", { className: "plain", textContent: "Edit", onclick: () => openEditor(section, item) });
+  edit.setAttribute("aria-label", `Edit ${d.title}`);
+  links.append(edit);
+
+  const facts = section.meta ? section.meta.map((k) => d[k]).filter(Boolean) : [];
+  if (section.id === "papers" && d.status) facts.push(d.status);
+  if (section.dated) facts.push(showDate(d.date || item.created));
+  if (section.id === "workshop") facts.push(d.date ? showDate(d.date) : "Date not set", item === nextClass() ? "Next class" : d.status);
+  const meta = facts.length ? el("p", { className: "meta", textContent: facts.join(" · ") }) : null;
+
+  const detail = el("div", { className: "detail" });
+  for (const field of section.fields) {
+    if (field.type !== "textarea" || field.key === "notice" || !d[field.key]) continue;
+    if (field.key !== "body") detail.append(el("h4", { textContent: field.label }));
+    detail.append(prose(item, field.key));
+  }
+  let more = null;
+  if (detail.childNodes.length) {
+    more = el("details", { open: openIds.has(item.id) },
+      el("summary", { textContent: section.dated ? "Read" : section.id === "workshop" ? "Details" : "Notes" }), detail);
+    more.ontoggle = () => openIds[more.open ? "add" : "delete"](item.id);
+  }
+  const tagRow = el("div", { className: "tags" });
+  for (const tag of splitTags(d.tags)) {
+    tagRow.append(el("button", { className: "plain tag", textContent: "#" + tag,
+      onclick: () => { $("search").value = tag; renderSections(); window.scrollTo(0, 0); } }));
+  }
+  const name = section.id === "workshop" && d.number ? `Class ${d.number}: ${d.title}` : d.title;
+  const heading = el("h3", {}, d.url ? external(d.url, name) : name);
+  const tagList = tagRow.childNodes.length ? tagRow : null;
+  const photos = item.photos.length ? photoStrip(item) : null;
+  const article = (...parts) => el("article", { className: "item", id: `item-${item.id}` }, ...parts);
+
+  if (section.id === "universities") {
+    const cell = (text) => el("span", { className: "cell", textContent: text || "" });
+    const stage = { Preparing: "active", Applied: "active", Admitted: "done" }[d.status] || "";
+    return article(
+      el("div", { className: "top" }, heading, cell([d.program, d.country].filter(Boolean).join(", ")),
+        cell(d.deadline ? `Due ${showDate(d.deadline)}` : ""),
+        d.status ? el("span", { className: `cell state ${stage}`, textContent: d.status }) : cell(""), links),
+      d.people ? el("p", { className: "meta", textContent: d.people }) : null, photos, more);
+  }
+  const row = el("div", { className: "row" }, heading, links);
+  if (section.id === "workshop") {
+    const color = d.status === "Completed" ? paperColor("Read") : paperColor(item === nextClass() ? "Reading" : "");
+    const notice = d.notice ? prose(item, "notice") : null;
+    notice?.classList.add("notice");
+    return article(Voxels.block(color, 15), el("div", {}, row, meta, notice, photos, more));
+  }
+  if (section.id === "papers") return article(Voxels.block(paperColor(d.status), 15), el("div", {}, row, meta, tagList, photos, more));
+  if (section.id === "labs" || section.id === "groups") return article(el("div", { className: "emblem" }, Voxels.emblem(d.title)), row, meta, tagList, photos, more);
+  return article(row, meta, tagList, photos, more);
+}
+
+// Papers are blocks: pale until opened, light blue while reading, solid blue once read.
+const paperColor = (status) => ({ Read: "#1f46c9", Reading: "#8fb0fb" }[status] || "#cfd0d8");
+
+const classes = () => state.items.filter((i) => i.section === "workshop")
+  .sort((a, b) => (a.data.number || 999) - (b.data.number || 999) || a.id - b.id);
+const nextClass = () => classes().find((c) => c.data.status !== "Completed");
+
+// The climb and the notice board at the top of the workshop section.
+function renderWorkshop() {
+  const all = classes(), done = all.filter((c) => c.data.status === "Completed").length;
+  const art = Voxels.climb(all.map((c) => c.data.status === "Completed"), all.indexOf(nextClass()));
+  art.setAttribute("role", "img");
+  art.setAttribute("aria-label", `${done} of ${all.length} classes completed`);
+  const board = el("div", { className: "prose", innerHTML: markdown(state.workshop_notice || "No notices right now.") });
+  for (const box of board.querySelectorAll("input")) box.disabled = true;
+  return el("div", { className: "workshop-top" },
+    el("div", { className: "climb" }, all.length ? art : null, el("p", { textContent: `${done} of ${all.length} classes completed` })),
+    el("div", { className: "board" },
+      el("div", { className: "row" }, el("h3", { textContent: "Notice board" }),
+        el("button", { className: "plain", textContent: "Edit", ariaLabel: "Edit notice board", onclick: () => openEditor("notices") })),
+      board));
+}
+
+function sortItems(section, items) {
+  if (section.id === "workshop") return classes().filter((c) => items.includes(c));
+  if (section.dated) return items.sort((a, b) => itemDate(b).localeCompare(itemDate(a)) || b.id - a.id);
+  if (section.id === "universities") {
+    return items.sort((a, b) => (a.data.deadline || "9999").localeCompare(b.data.deadline || "9999") || a.data.title.localeCompare(b.data.title));
+  }
+  return items.sort((a, b) => a.data.title.localeCompare(b.data.title));
+}
+
+// Each menu item is a page. The address is #papers for a page, or #item-12 for one entry on its page.
+const linkedItem = () => state.items.find((i) => location.hash === `#item-${i.id}`);
+function currentPage() {
+  const id = linkedItem()?.section || location.hash.slice(1);
+  return SECTIONS.some((s) => s.id === id) ? id : "home";
+}
+
+function showPage() {
+  const item = linkedItem();
+  if (item) openIds.add(item.id);
+  renderSections();
+  window.scrollTo(0, 0);
+  if (item) $(`item-${item.id}`).scrollIntoView({ block: "center" });
+}
+
+function sectionFact(section, items) {
+  if (section.id === "workshop") {
+    const next = nextClass();
+    return `${items.filter((i) => i.data.status === "Completed").length} of ${items.length} completed` + (next?.data.number ? `, class ${next.data.number} is next` : "");
+  }
+  if (section.id === "papers") return `${items.filter((i) => i.data.status === "Read").length} of ${items.length} read`;
+  return items.length ? `${items.length} saved` : "Empty so far";
+}
+
+function renderHome() {
+  return el("section", { className: "guide" }, ...SECTIONS.map((section) => el("a", { href: "#" + section.id },
+    Voxels.emblem(section.name),
+    el("div", {}, el("h2", { textContent: section.name }), el("p", { textContent: section.about })),
+    el("span", { textContent: sectionFact(section, state.items.filter((i) => i.section === section.id)) }))));
+}
+
+function renderSection(section, shown, searching) {
+  // On its own page the heading sits on the artwork; everything else goes on a solid sheet.
+  const head = el("div", { className: "section-head" },
+    el(searching ? "h2" : "h1", { textContent: section.name }),
+    searching ? null : el("p", { textContent: section.about }),
+    el("button", { textContent: `Add ${section.one}`, onclick: () => openEditor(section) }));
+  const node = el("div", { className: "sheet" }, searching ? head : null);
+  if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
+  if (section.id === "workshop" && !searching) node.append(renderWorkshop());
+  const grouped = { papers: "No topic", workshop: "Other classes" }[section.id];
+  const groups = new Map();
+  for (const item of shown) {
+    const key = grouped ? item.data.group || grouped : "";
+    groups.set(key, [...(groups.get(key) || []), item]);
+  }
+  for (const [name, items] of section.id === "workshop" ? groups : [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const list = el("div", { className: "items" }, ...items.map((i) => renderItem(section, i)));
+    node.append(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
+  }
+  return el("section", { id: section.id, className: section.id }, searching ? null : head, node);
+}
+
+// Draws the menu and the current page, or results from every page while searching.
+function renderSections() {
+  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+  const page = searching ? "search" : currentPage();
+  const matches = (item) => {
+    const text = (Object.values(item.data).join(" ") + " " + (item.pdf || "")).toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
+  const menuLink = (id, name, count) => {
+    const link = el("a", { href: "#" + id }, name, count === undefined ? null : el("span", { textContent: count }));
+    if (id === page) link.setAttribute("aria-current", "page");
+    return link;
+  };
+  const menu = [menuLink("home", "Home")], nodes = [];
+  for (const section of SECTIONS) {
+    const all = state.items.filter((i) => i.section === section.id);
+    const shown = sortItems(section, all.filter(matches));
+    menu.push(menuLink(section.id, section.name, section.id === "workshop" && !searching
+      ? `${all.filter((i) => i.data.status === "Completed").length}/${all.length}` : shown.length));
+    if (searching ? shown.length : page === section.id) nodes.push(renderSection(section, shown, searching));
+  }
+  if (page === "home") nodes.push(renderHome());
+  if (!nodes.length) nodes.push(el("p", { className: "empty", textContent: "No matches. Try a different word." }));
+  $("nav").replaceChildren(...menu);
+  $("sections").replaceChildren(...nodes);
+  $("top").hidden = page !== "home";
+  document.body.classList.toggle("inner", page !== "home");
+  const current = SECTIONS.find((s) => s.id === page);
+  document.title = current ? `${current.name} | ${state.title}` : state.title;
+}
+
+function render() {
+  for (const node of document.querySelectorAll(".page-name")) node.textContent = state.title;
+  renderHeadline(state.headline);
+  $("eyebrow").textContent = state.eyebrow;
+  $("intro").textContent = state.intro;
+  const papers = state.items.filter((i) => i.section === "papers");
+  const count = (s) => papers.filter((p) => p.data.status === s).length;
+  const next = state.items
+    .filter((i) => i.data.deadline >= today() && !["Applied", "Admitted", "Rejected"].includes(i.data.status))
+    .sort((a, b) => a.data.deadline.localeCompare(b.data.deadline))[0];
+  const stack = el("div", { className: "stack" });
+  const order = ["Read", "Reading"];
+  const rank = (p) => (order.indexOf(p.data.status) + 1) || 3;
+  for (const paper of [...papers].sort((a, b) => rank(a) - rank(b)).slice(0, 60)) {
+    const link = el("a", { href: `#item-${paper.id}`, title: `${paper.data.title} (${paper.data.status || "To read"})` },
+      Voxels.block(paperColor(paper.data.status), 12));
+    link.setAttribute("aria-label", paper.data.title);
+    stack.append(link);
+  }
+  const lines = papers.length ? [`${count("Read")} of ${papers.length} papers read` + (count("Reading") ? `, ${count("Reading")} in progress` : "")] : [];
+  if (next) lines.push(`Next deadline: ${next.data.title}, ${showDate(next.data.deadline)}`);
+  const upcoming = nextClass();
+  $("progress").replaceChildren(stack, ...lines.map((text) => el("p", { textContent: text })));
+  if (upcoming) {
+    const { number, title: topic, date } = upcoming.data;
+    $("progress").append(el("p", {}, "Next CAIR class: ",
+      el("a", { href: `#item-${upcoming.id}`, textContent: `${number ? number + ", " : ""}${topic}` }), date ? `, ${showDate(date)}` : ""));
+  }
+  renderSections();
+}
+
+// Words between *asterisks* in the headline are shown in blue.
+function renderHeadline(text) {
+  $("headline").replaceChildren(...text.split(/\*([^*]+)\*/).map((part, i) => (i % 2 ? el("em", { textContent: part }) : part)));
+}
+
+async function load() {
+  try {
+    state = await api("GET", "/api/items");
+    const firstView = $("app").hidden;
+    if (firstView && nextClass()) openIds.add(nextClass().id); // show what to prepare
+    $("login").hidden = true;
+    $("app").hidden = false;
+    render();
+    if (firstView) showPage();
+  } catch (error) {
+    $("app").hidden = true;
+    document.body.classList.remove("inner");
+    $("login").hidden = false;
+    $("login").querySelector(".error").textContent = error.status === 401 ? "" : error.message;
+    $("password").focus();
+  }
+}
+
+function toast(message, action, run) {
+  const box = $("toast");
+  box.replaceChildren(message);
+  if (action) box.append(el("button", { textContent: action, onclick: () => { box.hidden = true; run(); } }));
+  box.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { box.hidden = true; }, action ? 10000 : 5000);
+}
+
+// ---------- photos ----------
+
+// Shrinks a photo on this device and re-saves it as JPEG, which also drops its location data.
+async function shrinkPhoto(file) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error(`"${file.name}" can't be opened here. Save it as a JPEG or PNG and try again.`);
+  }
+  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = el("canvas", { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) });
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff"; // behind transparent images
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+  if (!blob) throw new Error(`"${file.name}" could not be prepared. Try another photo.`);
+  return { blob, canvas };
+}
+
+function photoStrip(item) {
+  return el("div", { className: "photos" }, ...item.photos.map((id, i) => {
+    const image = el("img", { src: `/photo/${id}`, alt: `Photo ${i + 1} of ${item.data.title}`, loading: "lazy" });
+    return el("button", { onclick: () => {
+      const full = $("viewer").querySelector("img");
+      full.src = image.src;
+      full.alt = image.alt;
+      $("viewer").showModal();
+    } }, image);
+  }));
+}
+
+// The photo part of the form: saved photos can be removed, new ones wait for Save.
+function photoField(item) {
+  const list = el("div", { className: "photos" });
+  const note = el("small");
+  const draw = () => {
+    list.replaceChildren();
+    for (const id of item?.photos || []) {
+      const gone = editing.removed.has(id);
+      list.append(el("div", { className: gone ? "gone" : "" }, el("img", { src: `/photo/${id}`, alt: "Saved photo" }),
+        el("button", { type: "button", className: "plain", textContent: gone ? "Keep" : "Remove", onclick: () => {
+          editing.removed[gone ? "delete" : "add"](id);
+          editing.dirty = true;
+          draw();
+        } })));
+    }
+    for (const photo of editing.photos) {
+      list.append(el("div", {}, photo.canvas, el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => {
+        editing.photos.splice(editing.photos.indexOf(photo), 1);
+        draw();
+      } })));
+    }
+  };
+  const input = el("input", { id: "f-photos", type: "file", accept: "image/*", multiple: true });
+  input.onchange = async () => {
+    const target = editing, files = [...input.files];
+    input.value = "";
+    editorError("");
+    $("save").disabled = true;
+    for (const [i, file] of files.entries()) {
+      note.textContent = `Preparing photo ${i + 1} of ${files.length}…`;
+      try { target.photos.push(await shrinkPhoto(file)); } catch (error) { editorError(error.message); }
+    }
+    $("save").disabled = false;
+    note.textContent = "";
+    if (editing === target) draw();
+  };
+  draw();
+  return el("div", { className: "field" }, el("label", { htmlFor: "f-photos", textContent: "Photos" }), input, note, list);
+}
+
+// ---------- editor ----------
+
+const editorError = (text) => { $("editor").querySelector(".error").textContent = text; };
+
+function buildField(field, value) {
+  const id = "f-" + field.key;
+  let input;
+  if (field.options) {
+    input = el("select", { id }, el("option", { value: "", textContent: "Not set" }),
+      ...field.options.map((o) => el("option", { value: o, textContent: o })));
+  } else if (field.type === "textarea") {
+    input = el("textarea", { id, className: field.big ? "long" : "", placeholder: field.hint || "" });
+  } else {
+    input = el("input", { id, type: field.type || "text", placeholder: field.hint || "" });
+  }
+  input.value = value || "";
+  input.dataset.key = field.key;
+  const label = el("label", { htmlFor: id, textContent: field.label });
+  return el("div", { className: field.half ? "field half" : "field" }, label, input);
+}
+
+function openEditor(section, item = null) {
+  const settings = section === "settings" || section === "notices";
+  const fields = section === "notices" ? [{ ...long("workshop_notice", "Notices", "- one notice per line"), big: true }] : settings ? [title("Page name"),
+    { key: "eyebrow", label: "Small line above the headline" },
+    { key: "headline", label: "Headline", hint: "Put *asterisks* around the words to show in blue" },
+    { key: "intro", label: "Introduction" }] : section.fields;
+  const values = settings ? state : item ? item.data : section.id === "thoughts" ? { date: today() } : section.defaults || {};
+  editing = { section, item, settings, dirty: false, photos: [], removed: new Set() };
+  $("editor-title").textContent = section === "notices" ? "Edit notice board" : settings ? "Edit headline" : `${item ? "Edit" : "Add"} ${section.one}`;
+  $("fields").replaceChildren(...fields.map((f) => buildField(f, values[f.key])));
+  if (section.pdf) {
+    $("fields").append(el("div", { className: "field" },
+      el("label", { htmlFor: "f-pdf", textContent: item?.pdf ? "Replace PDF" : "PDF" }),
+      el("input", { id: "f-pdf", type: "file", accept: "application/pdf,.pdf" }),
+      item?.pdf ? el("small", { textContent: `Current file: ${item.pdf}` }) : null));
+  }
+  if (section.photos) $("fields").append(photoField(item));
+  editorError("");
+  $("delete").hidden = !item;
+  $("editor").showModal();
+  $("fields").querySelector("input, textarea").focus();
+}
+
+async function save(event) {
+  event.preventDefault();
+  const { section, settings } = editing;
+  const data = {};
+  for (const input of $("fields").querySelectorAll("[data-key]")) data[input.dataset.key] = input.value.trim();
+  if (data.url && !/^https?:\/\//i.test(data.url)) data.url = "https://" + data.url;
+  const file = $("f-pdf")?.files[0];
+  if (file && file.size > 95 * 1024 * 1024) return editorError("That PDF is over 95 MB. Choose a smaller file.");
+  $("save").disabled = true;
+  $("save").textContent = "Saving…";
+  editorError("");
+  try {
+    if (settings) {
+      const { items, ...current } = state;
+      await api("PUT", "/api/settings", { ...current, ...data });
+    }
+    else {
+      // Keep the created entry, so a retry after a failed upload updates it instead of adding a copy.
+      editing.item = editing.item
+        ? await api("PUT", `/api/items/${editing.item.id}`, { data })
+        : await api("POST", "/api/items", { section: section.id, data });
+      if (file) await api("PUT", `/api/items/${editing.item.id}/pdf`, file, { "X-Filename": encodeURIComponent(file.name) });
+      for (const id of [...editing.removed]) {
+        await api("DELETE", `/api/photos/${id}`).catch((error) => { if (error.status !== 404) throw error; });
+        editing.removed.delete(id);
+      }
+      for (let n = 1, total = editing.photos.length; editing.photos.length; n++) {
+        $("save").textContent = `Uploading photo ${n} of ${total}…`;
+        await api("POST", `/api/items/${editing.item.id}/photos`, editing.photos[0].blob);
+        editing.photos.shift(); // a retry only sends what is left
+      }
+    }
+    $("editor").close();
+    await load();
+    if (!settings && !$("search").value && currentPage() !== section.id) location.hash = section.id; // show where it went
+    toast("Saved.");
+  } catch (error) {
+    editorError(error.status === 401 ? "You were signed out. Sign in from another tab, then save again here." : error.message);
+  } finally {
+    $("save").disabled = false;
+    $("save").textContent = "Save";
+  }
+}
+
+async function remove() {
+  const { item } = editing;
+  try {
+    await api("DELETE", `/api/items/${item.id}`);
+    $("editor").close();
+    await load();
+    toast(`Deleted "${item.data.title}".`, "Undo", async () => {
+      try { await api("POST", `/api/items/${item.id}/restore`); await load(); } catch (error) { toast(error.message); }
+    });
+  } catch (error) { editorError(error.message); }
+}
+
+function closeEditor() {
+  if (editing.dirty && !confirm("Discard your changes?")) return;
+  $("editor").close();
+  load(); // a failed upload may already have saved the entry
+}
+
+// ---------- events ----------
+
+$("login").querySelector("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const button = $("login").querySelector("button");
+  button.disabled = true;
+  try {
+    await api("POST", "/api/login", { password: $("password").value });
+    $("password").value = "";
+    await load();
+  } catch (error) {
+    $("login").querySelector(".error").textContent = error.message;
+  } finally { button.disabled = false; }
+};
+$("logout").onclick = async () => {
+  try { await api("POST", "/api/logout"); location.reload(); } catch (error) { toast(error.message); }
+};
+$("edit-page").onclick = () => openEditor("settings");
+$("search").oninput = renderSections;
+$("editor").querySelector("form").onsubmit = save;
+$("editor").oninput = () => { editing.dirty = true; };
+$("editor").addEventListener("cancel", (event) => {
+  if (event.target !== $("editor")) return; // the file picker also fires "cancel"
+  event.preventDefault();
+  closeEditor();
+});
+$("viewer").onclick = () => $("viewer").close();
+$("cancel").onclick = closeEditor;
+$("delete").onclick = remove;
+$("write").onclick = () => openEditor(SECTIONS.find((s) => s.id === "thoughts"));
+$("add-paper").onclick = () => openEditor(SECTIONS.find((s) => s.id === "papers"));
+
+// The left menu: remembered on wide screens, an overlay on narrow ones.
+const narrow = matchMedia("(max-width: 900px)");
+function setMenu(open, remember = false) {
+  document.body.classList.toggle("menu-open", open);
+  if (remember && !narrow.matches) localStorage.setItem("menu", open ? "open" : "hidden");
+}
+const resetMenu = () => setMenu(!narrow.matches && localStorage.getItem("menu") !== "hidden");
+narrow.onchange = resetMenu;
+resetMenu();
+$("show-menu").onclick = () => { setMenu(true, true); $("hide-menu").focus(); };
+$("hide-menu").onclick = () => { setMenu(false, true); $("show-menu").focus(); };
+$("shade").onclick = () => setMenu(false);
+$("nav").onclick = (event) => { if (narrow.matches && event.target.closest("a")) setMenu(false); };
+$("search").onkeydown = (event) => { if (event.key === "Enter" && narrow.matches) setMenu(false); };
+addEventListener("hashchange", () => {
+  if ($("app").hidden) return;
+  $("search").value = "";
+  showPage();
+});
+addEventListener("keydown", (event) => {
+  if (event.key === "/" && !$("app").hidden && !$("editor").open && !$("viewer").open && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+    event.preventDefault();
+    setMenu(true);
+    $("search").focus();
+  }
+});
+load();

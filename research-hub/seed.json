@@ -1,0 +1,313 @@
+{
+ "workshop": [
+  {
+   "title": "What to expect, and how to think like a researcher",
+   "number": "1",
+   "group": "Think like a researcher",
+   "status": "Completed",
+   "output": "- [ ] Paper list",
+   "date": "2026-12-21",
+   "pdf_from": "../Class-Takeaways/class-1/class-1-sheet.pdf",
+   "given": "The lecture 1 sheet (attached as a PDF). It covers:\n- How the 11 lectures build one paper, and what each one produces\n- Four habits of a researcher\n- Six questions to put to any idea\n- Four tests for a topic worth studying\n- How to start a paper list with four papers"
+  },
+  {
+   "title": "How to read a paper",
+   "number": "2",
+   "group": "Think like a researcher",
+   "status": "Upcoming",
+   "output": "- [ ] Reading notes",
+   "preparation": "- [ ] Pick one paper from my field and bring it to class\n- [ ] Start my paper list: a survey, a much-cited one, a recent one, one I doubt\n- [ ] Write one question my topic raises that I cannot answer yet"
+  },
+  {
+   "title": "Comprehensive literature survey in the age of LLMs",
+   "number": "3",
+   "group": "Think like a researcher",
+   "status": "Upcoming",
+   "output": "- [ ] Literature survey"
+  },
+  {
+   "title": "How to find research gaps",
+   "number": "4",
+   "group": "Define the problem",
+   "status": "Upcoming",
+   "output": "- [ ] Research gap list"
+  },
+  {
+   "title": "Formulating a compelling problem statement",
+   "number": "5",
+   "group": "Define the problem",
+   "status": "Upcoming",
+   "output": "- [ ] Problem statement"
+  },
+  {
+   "title": "Review and hands-on writing",
+   "number": "6",
+   "group": "Define the problem",
+   "status": "Upcoming",
+   "output": "- [ ] Reviewed draft section"
+  },
+  {
+   "title": "From research to a story, part 1",
+   "number": "7",
+   "group": "Build the story",
+   "status": "Upcoming",
+   "output": "- [ ] Story outline"
+  },
+  {
+   "title": "From research to a story, part 2",
+   "number": "8",
+   "group": "Build the story",
+   "status": "Upcoming",
+   "output": "- [ ] Keep list: what stays in the paper and what goes"
+  },
+  {
+   "title": "Writing the introduction, contributions, conclusion, abstract and title, part 1",
+   "number": "9",
+   "group": "Write the paper",
+   "status": "Upcoming",
+   "output": "- [ ] Introduction\n- [ ] Contributions"
+  },
+  {
+   "title": "Writing the introduction, contributions, conclusion, abstract and title, part 2",
+   "number": "10",
+   "group": "Write the paper",
+   "status": "Upcoming",
+   "output": "- [ ] Conclusion\n- [ ] Abstract\n- [ ] Title"
+  },
+  {
+   "title": "Hands-on wrap-up and paper submission",
+   "number": "11",
+   "group": "Submit",
+   "status": "Upcoming",
+   "output": "- [ ] Submitted paper"
+  }
+ ],
+ "labs": [
+  {
+   "title": "Anthropic",
+   "url": "https://www.anthropic.com/research",
+   "focus": "Alignment, interpretability, agents"
+  },
+  {
+   "title": "OpenAI",
+   "url": "https://openai.com/research/",
+   "focus": "Frontier models, agents, safety"
+  },
+  {
+   "title": "Google DeepMind",
+   "url": "https://deepmind.google/research/",
+   "focus": "Frontier models, agents, safety"
+  },
+  {
+   "title": "Google Research",
+   "url": "https://research.google/",
+   "focus": "Machine learning, systems, applied AI"
+  },
+  {
+   "title": "Meta AI",
+   "url": "https://ai.meta.com/research/",
+   "focus": "Open models, language and vision research"
+  },
+  {
+   "title": "Microsoft Research",
+   "url": "https://www.microsoft.com/en-us/research/",
+   "focus": "Broad computer science and AI research"
+  },
+  {
+   "title": "NVIDIA Research",
+   "url": "https://www.nvidia.com/en-us/research/",
+   "focus": "Accelerated computing, generative AI, robotics"
+  },
+  {
+   "title": "Apple Machine Learning Research",
+   "url": "https://machinelearning.apple.com/",
+   "focus": "Machine learning research"
+  },
+  {
+   "title": "Amazon Science",
+   "url": "https://www.amazon.science/",
+   "focus": "Applied machine learning and language research"
+  }
+ ],
+ "groups": [
+  {
+   "title": "Center for Human-Compatible AI",
+   "url": "https://humancompatible.ai/",
+   "focus": "AI safety and alignment",
+   "host": "UC Berkeley"
+  },
+  {
+   "title": "Algorithmic Alignment Group",
+   "url": "https://algorithmicalignment.csail.mit.edu/",
+   "focus": "Alignment and safe AI systems",
+   "host": "MIT CSAIL"
+  },
+  {
+   "title": "SPY Lab",
+   "url": "https://spylab.ai/",
+   "focus": "Security and privacy of machine learning, agent security",
+   "host": "ETH Zurich",
+   "people": "Florian Tramèr"
+  },
+  {
+   "title": "Center for Research on Foundation Models",
+   "url": "https://crfm.stanford.edu/",
+   "focus": "Foundation models and evaluation",
+   "host": "Stanford University"
+  },
+  {
+   "title": "Mila",
+   "url": "https://mila.quebec/en",
+   "focus": "Machine learning and responsible AI",
+   "host": "Quebec AI Institute"
+  },
+  {
+   "title": "Center for AI Safety",
+   "url": "https://safe.ai/",
+   "focus": "AI safety research and field building",
+   "host": "Nonprofit"
+  },
+  {
+   "title": "METR",
+   "url": "https://metr.org/",
+   "focus": "Evaluating autonomous capabilities of AI agents",
+   "host": "Nonprofit"
+  },
+  {
+   "title": "Redwood Research",
+   "url": "https://www.redwoodresearch.org/",
+   "focus": "AI control and alignment",
+   "host": "Nonprofit"
+  },
+  {
+   "title": "Apollo Research",
+   "url": "https://www.apolloresearch.ai/",
+   "focus": "Evaluations for deceptive behaviour in AI systems"
+  },
+  {
+   "title": "FAR.AI",
+   "url": "https://www.far.ai/",
+   "focus": "Robustness and AI safety research",
+   "host": "Nonprofit"
+  },
+  {
+   "title": "UK AI Security Institute",
+   "url": "https://www.aisi.gov.uk/",
+   "focus": "Testing advanced AI systems",
+   "host": "UK government"
+  }
+ ],
+ "universities": [
+  {
+   "title": "UC Berkeley",
+   "url": "https://eecs.berkeley.edu/academics/graduate/",
+   "country": "United States",
+   "status": "Suggested"
+  },
+  {
+   "title": "Stanford University",
+   "url": "https://www.cs.stanford.edu/admissions",
+   "country": "United States",
+   "status": "Suggested"
+  },
+  {
+   "title": "Carnegie Mellon University",
+   "url": "https://www.csd.cs.cmu.edu/academics/doctoral/admissions",
+   "country": "United States",
+   "status": "Suggested"
+  },
+  {
+   "title": "MIT",
+   "url": "https://www.eecs.mit.edu/academics/graduate-programs/",
+   "country": "United States",
+   "status": "Suggested"
+  },
+  {
+   "title": "University of Illinois Urbana-Champaign",
+   "url": "https://siebelschool.illinois.edu/admissions/graduate",
+   "country": "United States",
+   "status": "Suggested"
+  },
+  {
+   "title": "University of Toronto",
+   "url": "https://web.cs.toronto.edu/graduate",
+   "country": "Canada",
+   "status": "Suggested"
+  },
+  {
+   "title": "ETH Zurich",
+   "url": "https://inf.ethz.ch/doctorate.html",
+   "country": "Switzerland",
+   "status": "Suggested"
+  },
+  {
+   "title": "University of Oxford",
+   "url": "https://www.cs.ox.ac.uk/admissions/graduate/",
+   "country": "United Kingdom",
+   "status": "Suggested"
+  }
+ ],
+ "papers": [
+  {
+   "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+   "url": "https://arxiv.org/abs/2210.03629",
+   "authors": "Yao et al.",
+   "year": "2022",
+   "group": "LLM agents",
+   "tags": "agents, reasoning",
+   "status": "To read"
+  },
+  {
+   "title": "Toolformer: Language Models Can Teach Themselves to Use Tools",
+   "url": "https://arxiv.org/abs/2302.04761",
+   "authors": "Schick et al.",
+   "year": "2023",
+   "group": "LLM agents",
+   "tags": "agents, tool use",
+   "status": "To read"
+  },
+  {
+   "title": "Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection",
+   "url": "https://arxiv.org/abs/2302.12173",
+   "authors": "Greshake et al.",
+   "year": "2023",
+   "group": "Agent safety",
+   "tags": "prompt injection, security",
+   "status": "To read"
+  },
+  {
+   "title": "AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents",
+   "url": "https://arxiv.org/abs/2406.13352",
+   "authors": "Debenedetti et al.",
+   "year": "2024",
+   "group": "Agent safety",
+   "tags": "prompt injection, benchmark",
+   "status": "To read"
+  },
+  {
+   "title": "AgentHarm: A Benchmark for Measuring Harmfulness of LLM Agents",
+   "url": "https://arxiv.org/abs/2410.09024",
+   "authors": "Andriushchenko et al.",
+   "year": "2024",
+   "group": "Agent safety",
+   "tags": "misuse, benchmark",
+   "status": "To read"
+  },
+  {
+   "title": "Concrete Problems in AI Safety",
+   "url": "https://arxiv.org/abs/1606.06565",
+   "authors": "Amodei et al.",
+   "year": "2016",
+   "group": "Foundations",
+   "tags": "safety",
+   "status": "To read"
+  }
+ ],
+ "notes": [
+  {
+   "title": "CAIR workshop, class 1: thinking like a researcher",
+   "tags": "cair workshop",
+   "body_from": "../Class-Takeaways/class-1/class-1.md"
+  }
+ ]
+}
