@@ -98,6 +98,8 @@ function renderCustomize() {
         el("button", { className: "primary", textContent: "Add page", onclick: () => openPageEditor(null) }), pages),
       panel("Home page", "The name, headline, introduction and buttons.",
         el("button", { textContent: "Edit home page", onclick: () => openEditor("settings") })),
+      panel("Paper categories", "The words that decide which category a new or imported paper gets. Papers you already have stay where they are.",
+        el("button", { textContent: "Edit categories", onclick: () => openEditor("topics") })),
       backgroundPanel(), emailPanel(), binPanel));
 }
 

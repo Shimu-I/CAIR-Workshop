@@ -26,6 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+from sheets import SheetError, read_table
+
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("HUB_DATA", ROOT / "data"))
 PORT = int(os.environ.get("HUB_PORT", "8700"))
@@ -35,11 +37,13 @@ BACKGROUND = DATA / "background.jpg"  # replaces static/hero.webp when present
 BUILT_IN = {"workshop", "labs", "groups", "universities", "papers", "notes", "thoughts", "gallery"}
 SESSION_SECONDS = 90 * 86400
 MAX_JSON = 2 * 1024 * 1024
+MAX_SHEET = 10 * 1024 * 1024
 MAX_PHOTO = 15 * 1024 * 1024
 MAX_PDF = 95 * 1024 * 1024  # Cloudflare's free tunnel rejects bodies over 100 MB
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/papers.js": ("papers.js", "text/javascript; charset=utf-8"),
     "/gallery.js": ("gallery.js", "text/javascript; charset=utf-8"),
     "/customize.js": ("customize.js", "text/javascript; charset=utf-8"),
     "/voxels.js": ("voxels.js", "text/javascript; charset=utf-8"),
@@ -55,6 +59,27 @@ SETTINGS = {
     "button1_label": "Open literature review →", "button1_page": "papers",
     "button2_label": "Write a thought", "button2_page": "thoughts",
     "menu_page": "papers",
+    # One category per line, then words to look for in a paper's title. On a tie, the higher line wins.
+    "topics": "\n".join([
+        "Agent safety: prompt injection, jailbreak, harmful, misuse, red team, ai safety, safety, security, attack, defense, "
+        "adversarial, guardrail, backdoor, poisoning, alignment, trustworthy, privacy, risk, threat, vulnerabilit",
+        "LLM agents: agent, agentic, multi-agent, llm agent, use tools, tool use, tool learning, tool calling, "
+        "reasoning and acting, autonomous, web navigation, self-reflection",
+        "RAG and retrieval: retrieval, retrieval-augmented, rag, dense passage, knowledge base, vector search, embedding search",
+        "Computer vision: image, image recognition, vision, visual, object detection, segmentation, convolution, video, diffusion, "
+        "residual learning, face, pose estimation, text-to-image, 3d",
+        "Reinforcement learning: reinforcement learning, policy gradient, policy optimization, q-learning, atari, reward, game of go",
+        "Speech and audio: speech, audio, music, voice, speaker",
+        "Medical AI: medical, clinical, cancer, disease, patient, health, mri, x-ray, diagnosis",
+        "Graph learning: graph neural, graph convolution, graph attention, knowledge graph, node embedding, link prediction",
+        "LLM: attention is all you need, language model, llm, transformer, gpt, bert, llama, pre-train, pretrain, few-shot learner, "
+        "in-context, chain-of-thought, prompting, prompt, instruction, human feedback, rlhf, scaling law, fine-tuning, "
+        "mixture-of-experts, tokeniz, hallucination, language understanding",
+        "NLP: translation, sentiment, named entity, question answering, summarization, word representation, word embedding, "
+        "text classification, sequence to sequence, dialogue, natural language",
+        "Deep learning basics: batch normalization, dropout, stochastic optimization, gradient descent, backpropagation, "
+        "deep learning, neural network, autoencoder, generative adversarial",
+    ]),
     "workshop_notice": "- Be on time. The door closes at the start.\n"
                        "- Missing one class without a valid reason means a permanent ban from CAIR classes. "
                        "With a valid reason I leave this batch and can apply again.\n"
@@ -632,6 +657,24 @@ class Handler(BaseHTTPRequestHandler):
                                    (item_id, stored, time.time())).lastrowid
         self.reply(201, {"id": photo_id})
 
+    def read_sheet(self):
+        """Only reads the file. Nothing is saved until the list has been checked on the page."""
+        raw = self.rfile.read(self.body_length(MAX_SHEET))
+        try:
+            self.reply(200, {"sheets": read_table(raw)})
+        except SheetError as error:
+            raise HttpError(400, str(error))
+
+    def import_papers(self):
+        items = self.read_json().get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= 5000:
+            raise HttpError(400, "Choose at least one paper.")
+        entries, now = [clean_fields(item) for item in items], time.time()
+        with db() as con:  # all of them or none
+            ids = [con.execute("INSERT INTO items (section,data,created,updated) VALUES ('papers',?,?,?)",
+                               (json.dumps(data), now, now)).lastrowid for data in entries]
+        self.reply(201, {"ids": ids})
+
     def add_to_gallery(self):
         """One photo becomes one gallery entry. The page reads when it was taken and sends that along."""
         try:
@@ -706,6 +749,8 @@ ROUTES = [
     ("DELETE", r"/api/background", Handler.reset_background),
     ("POST", r"/api/items/(\d{1,15})/photos", Handler.upload_photo),
     ("DELETE", r"/api/photos/(\d{1,15})", Handler.delete_photo),
+    ("POST", r"/api/papers/read", Handler.read_sheet),
+    ("POST", r"/api/papers/import", Handler.import_papers),
     ("POST", r"/api/gallery", Handler.add_to_gallery),
     ("PUT", r"/api/photos/(\d{1,15})/preview", Handler.save_preview),
     ("GET", r"/photo/(\d{1,15})", Handler.read_photo),

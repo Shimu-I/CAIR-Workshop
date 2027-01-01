@@ -248,6 +248,16 @@ summary { cursor: pointer; color: var(--blue); width: fit-content; font-size: 1r
 #viewer-info button { color: #fff; }
 #viewer:has(#viewer-info > *) img { max-height: 80dvh; margin: 0 auto; }
 
+/* papers from Excel and BibTeX */
+.review { list-style: none; margin: .8rem 0 0; padding: 0; }
+.review li { display: grid; grid-template-columns: auto minmax(0, 1fr) 14.5rem; align-items: center; gap: .4rem .9rem; border-top: 1px solid var(--line); padding: .7rem 0; }
+.review input { width: 1.1rem; height: 1.1rem; padding: 0; accent-color: var(--blue); }
+.review li > div { overflow-wrap: anywhere; line-height: 1.3; }
+.review small { display: block; margin-top: .2rem; }
+.review .missing { border-color: var(--blue); }
+.bibtex .row { display: flex; align-items: baseline; gap: 1rem; justify-content: space-between; }
+.bibtex pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* gallery */
 .gallery .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 13rem), 1fr)); }
 .gallery .item { padding: .8rem; min-width: 0; }
@@ -265,7 +275,13 @@ summary { cursor: pointer; color: var(--blue); width: fit-content; font-size: 1r
 dialog { width: min(46rem, calc(100vw - 1.5rem)); max-height: 92dvh; padding: 0; color: var(--ink); background: var(--paper); border: 1.5px solid var(--ink); border-radius: 3px; }
 dialog::backdrop { background: rgb(20 21 31 / .62); }
 dialog form { padding: 1.9rem 1.9rem 0; }
-dialog h2 { margin: 0 0 1.4rem; font-size: 1.9rem; letter-spacing: -.015em; }
+dialog h2 { margin: 0; font-size: 1.9rem; letter-spacing: -.015em; }
+dialog form { padding-top: 0; }
+.dialog-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .6rem; padding: 1.3rem 0 .8rem; background: var(--paper); }
+.cross { flex: none; width: 2.75rem; height: 2.75rem; padding: 0; font-size: 1.15rem; line-height: 1; text-align: center; }
+.cross:hover { background: var(--blue); border-color: var(--blue); color: #fff; }
+#viewer > .cross { background: var(--night); border-color: #fff; color: #fff; }
+#viewer > .cross:hover { background: var(--blue); }
 #fields { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 1.1rem; }
 .field { grid-column: 1 / -1; min-width: 0; }
 .field.half { grid-column: auto; }
@@ -275,6 +291,7 @@ small { color: var(--soft); font-size: .95rem; }
 .actions span { flex: 1; }
 #toast { position: fixed; z-index: 9; bottom: 1.4rem; left: 50%; transform: translateX(-50%); background: var(--night); color: #fff; border-radius: 2px; padding: .75rem 1.2rem; display: flex; gap: 1.1rem; max-width: calc(100vw - 2rem); }
 #toast button { background: none; border: 0; padding: 0; text-decoration: underline; color: #9dbcff; }
+#toast .cross { width: auto; height: auto; text-decoration: none; color: #fff; }
 
 @media (max-width: 1100px) {
   .universities .top { grid-template-columns: 1fr auto; gap: .2rem 1rem; }
@@ -305,10 +322,12 @@ small { color: var(--soft); font-size: .95rem; }
   .item { padding: 1.1rem; }
   .login { padding-top: 2rem; }
   input, textarea, select { font-size: 16px; }
-  dialog form { padding: 1.3rem 1.1rem 0; }
+  dialog form { padding: 0 1.1rem 0; }
 }
 @media (max-width: 520px) {
   .field.half { grid-column: 1 / -1; }
+  .review li { grid-template-columns: auto minmax(0, 1fr); }
+  .review select { grid-column: 2; }
   .boxes li { grid-template-columns: 1fr auto; }
   .boxes li > input { grid-column: 1 / -1; }
 }

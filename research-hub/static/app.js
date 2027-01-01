@@ -37,7 +37,7 @@ const DEFAULT_PAGES = [
       { ...half("status", "Status"), options: ["To read", "Reading", "Read"] }, { ...tags, half: true },
       long("problem", "Problem", "What question does it answer?"), long("method", "Method"),
       long("findings", "Key findings"), long("gaps", "Limitations and gaps", "What could I work on?"),
-      long("notes", "My take")] },
+      long("notes", "My take"), { ...long("bibtex", "BibTeX", "Optional. Paste it here and the empty boxes are filled in when you save") }] },
   { id: "notes", name: "Notes", one: "note", about: "Study and class notes to come back to.", layout: "posts", pdf: true,
     fields: [title("Title"), { ...long("body", "Note", "Markdown works: # heading, **bold**, - list, > quote"), big: true }, tags] },
   { id: "thoughts", name: "Thoughts", one: "post", about: "My own ideas and reflections, written like a blog.", layout: "posts",
@@ -250,6 +250,7 @@ function renderItem(section, item) {
   const detail = el("div", { className: "detail" });
   for (const field of section.fields) {
     if (field.type !== "textarea" || field.key === "notice" || !d[field.key]) continue;
+    if (field.key === "bibtex") { detail.append(bibtexBlock(d.bibtex)); continue; }
     if (field.key !== "body") detail.append(el("h4", { textContent: field.label }));
     detail.append(prose(item, field.key));
   }
@@ -362,6 +363,7 @@ function renderSection(section, shown, searching) {
     searching || !section.about ? null : el("p", { textContent: section.about }),
     el("div", { className: "head-actions" },
       section.id === "gallery" ? el("button", { className: "camera", textContent: "Take photo", onclick: () => pickPhotos(true) }) : null,
+      section.id === "papers" && !searching ? el("button", { textContent: "Import Excel", onclick: pickSheet }) : null,
       el("button", { textContent: `Add ${section.id === "gallery" ? "photos" : section.one}`, onclick: () => openEditor(section) })));
   const node = el("div", { className: "sheet" }, searching ? head : null);
   if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
@@ -483,6 +485,7 @@ function toast(message, action, run) {
   const box = $("toast");
   box.replaceChildren(message);
   if (action) box.append(el("button", { textContent: action, onclick: () => { box.hidden = true; run(); } }));
+  box.append(el("button", { className: "cross", ariaLabel: "Dismiss", textContent: "✕", onclick: () => { box.hidden = true; } }));
   box.hidden = false;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { box.hidden = true; }, action ? 10000 : 5000);
@@ -591,8 +594,8 @@ function buildField(field, value) {
 function openEditor(section, item = null) {
   if (section.id === "gallery" && !item) return pickPhotos();
   const pageChoices = SECTIONS.map((s) => [s.id, s.name]);
-  const settings = section === "settings" || section === "notices";
-  const fields = section === "notices" ? [{ ...long("workshop_notice", "Notices", "- one notice per line"), big: true }] : settings ? [title("Page name"),
+  const settings = ["settings", "notices", "topics"].includes(section);
+  const fields = section === "topics" ? [{ ...long("topics", "One category per line, then a colon and the words to look for", "LLM: language model, transformer"), big: true }] : section === "notices" ? [{ ...long("workshop_notice", "Notices", "- one notice per line"), big: true }] : settings ? [title("Page name"),
     { key: "eyebrow", label: "Small line above the headline" },
     { key: "headline", label: "Headline", hint: "Put *asterisks* around the words to show in blue" },
     { key: "intro", label: "Introduction" },
@@ -601,7 +604,7 @@ function openEditor(section, item = null) {
     { key: "menu_page", label: "Add button in the menu adds an entry to", options: pageChoices, empty: "Hide button" }] : section.fields;
   const values = settings ? state : item ? item.data : section.layout === "posts" ? { date: today() } : section.defaults || {};
   editing = { section, item, settings, dirty: false, photos: [], removed: new Set() };
-  $("editor-title").textContent = section === "notices" ? "Edit notice board" : settings ? "Edit home page" : `${item ? "Edit" : "Add"} ${section.one}`;
+  $("editor-title").textContent = section === "topics" ? "Paper categories" : section === "notices" ? "Edit notice board" : settings ? "Edit home page" : `${item ? "Edit" : "Add"} ${section.one}`;
   $("fields").replaceChildren(...fields.map((f) => buildField(f, values[f.key])));
   if (section.id === "gallery" && item.photos[0]) $("fields").prepend(el("img", { className: "editing-photo", src: `/photo/${item.photos[0]}/preview`, alt: "" }));
   if (section.pdf) {
@@ -628,6 +631,7 @@ async function save(event) {
   for (const field of settings ? [] : section.fields) {
     if (field.type === "url" && data[field.key] && !/^https?:\/\//i.test(data[field.key])) data[field.key] = "https://" + data[field.key];
   }
+  if (section.id === "papers") completePaper(data, !editing.item);
   const file = $("f-pdf")?.files[0];
   if (file && file.size > 95 * 1024 * 1024) return editorError("That PDF is over 95 MB. Choose a smaller file.");
   $("save").disabled = true;
@@ -710,8 +714,9 @@ $("editor").addEventListener("cancel", (event) => {
   event.preventDefault();
   closeEditor();
 });
+$("editor").addEventListener("close", () => { $("save").textContent = "Save"; $("save").disabled = false; });
 $("viewer").onclick = () => $("viewer").close();
-$("cancel").onclick = closeEditor;
+$("cancel").onclick = $("close-editor").onclick = closeEditor;
 $("delete").onclick = remove;
 
 // The left menu: remembered on wide screens, an overlay on narrow ones.

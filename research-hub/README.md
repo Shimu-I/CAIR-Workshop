@@ -34,6 +34,12 @@ It uses `cloudflared` if installed, otherwise Docker.
 The password can be a simple number of 5 digits or more. To make up for that, the site accepts only 10 wrong tries a day
 from the internet. After that, sign in on the computer itself or wait a day; devices already signed in keep working.
 
+## Add papers from Excel
+
+On **Literature review**, press **Import Excel** and choose an `.xlsx` or `.csv` file with the columns Title, Link and
+(optional) BibTeX. The hub suggests a category for each paper from words in its title, and you check the list before
+anything is saved. Change the categories and their words under **Customize**.
+
 ## Your data
 
 Everything you add is in `data/`: `hub.db` (SQLite), `pdfs/` and `photos/`. Git ignores this folder, so it is never pushed.
