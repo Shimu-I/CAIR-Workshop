@@ -146,6 +146,12 @@ main > .empty { margin-top: 2rem; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
 .chips:not(:empty) { margin-bottom: .5rem; }
 .chip { padding: .25rem .6rem; font-size: .95rem; text-align: left; }
+.chip.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.find { margin-bottom: 1.4rem; }
+.find input { margin-bottom: .8rem; }
+.find .chips { align-items: center; }
+.found > .meta { margin: 0 0 1rem; }
+.found > .topic:first-child, .found > .meta + .topic { margin-top: 0; }
 
 /* home: what each page is for */
 .guide { background: var(--white); border: 1px solid var(--line); }

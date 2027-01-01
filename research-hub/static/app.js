@@ -362,7 +362,12 @@ function renderItem(section, item) {
   const tagRow = el("div", { className: "tags" });
   for (const tag of splitTags(d.tags)) {
     tagRow.append(el("button", { className: "plain tag", textContent: "#" + tag,
-      onclick: () => { $("search").value = tag; renderSections(); window.scrollTo(0, 0); } }));
+      onclick: () => {
+        if (section.id === "papers" && !$("search").value.trim()) paperFind = "#" + tag; // stay on the page and list its papers
+        else $("search").value = tag;
+        renderSections();
+        window.scrollTo(0, 0);
+      } }));
   }
   const name = section.id === "workshop" && d.number ? `Class ${d.number}: ${d.title}`
     : ranked(section) && d.priority ? `${d.priority}. ${d.title}` : d.title;
@@ -618,7 +623,10 @@ const PICKERS = {
 const picked = { professors: {}, opportunities: {} };
 const pickedFrom = (section, items) => items.filter((i) => Object.entries(picked[section.id] || {}).every(([key, value]) => !value || i.data[key] === value));
 // Clears the choices when they would hide everything in items.
-const unpick = (section, items) => { if (PICKERS[section.id] && !pickedFrom(section, items).length) picked[section.id] = {}; };
+const unpick = (section, items) => {
+  if (section.id === "papers" && !items.some(paperFinder(items))) paperFind = "";
+  if (PICKERS[section.id] && !pickedFrom(section, items).length) picked[section.id] = {};
+};
 function pickerRow(section, all) {
   const only = picked[section.id], [first, second] = PICKERS[section.id];
   const picker = ([key, label, every], items) => {
@@ -637,6 +645,42 @@ function pickerRow(section, all) {
   return el("div", { className: "pickers" }, picker(first, all), picker(second, all.filter((i) => !only[first[0]] || i.data[first[0]] === only[first[0]])));
 }
 
+// Literature review has its own search: words look everywhere in a paper, and #hashtag looks only at its hashtags.
+let paperFind = "";
+const tagsOf = (item) => splitTags(item.data.tags).map((t) => t.replace(/^#/, "").toLowerCase());
+const askedTags = () => paperFind.toLowerCase().split("#").slice(1).map((t) => t.trim()).filter(Boolean);
+function paperFinder(papers) {
+  const words = paperFind.toLowerCase().split("#")[0].split(/\s+/).filter(Boolean), known = new Set(papers.flatMap(tagsOf));
+  const has = (tags, asked) => (known.has(asked) ? tags.includes(asked) : tags.some((t) => t.includes(asked))); // a half-typed hashtag already finds something
+  return (item) => {
+    const { related, ...data } = item.data, text = `${Object.values(data).join(" ")} ${item.pdf || ""}`.toLowerCase();
+    return words.every((w) => text.includes(w)) && askedTags().every((t) => has(tagsOf(item), t));
+  };
+}
+
+// The search box, the hashtags and the list below them. Only the list is drawn again while typing.
+let allTags = false;
+function paperSearch(papers, drawList) {
+  const input = el("input", { id: "find-papers", type: "search", value: paperFind, placeholder: "Search papers or #hashtag", ariaLabel: "Search papers or a hashtag", autocomplete: "off" });
+  const counts = new Map(), chips = el("div", { className: "chips" }), results = el("div", { className: "found" });
+  for (const tag of papers.flatMap((p) => [...new Set(tagsOf(p))])) counts.set(tag, (counts.get(tag) || 0) + 1);
+  const tags = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const find = (text) => { paperFind = input.value = text; draw(); };
+  function draw() {
+    const asked = askedTags(), few = allTags ? tags : tags.filter(([t], i) => i < 12 || asked.includes(t));
+    chips.replaceChildren(...few.map(([tag, count]) => {
+      const on = asked.includes(tag);
+      return el("button", { className: on ? "chip on" : "chip", ariaPressed: on, textContent: `#${tag} (${count})`, onclick: () => find(on ? "" : "#" + tag) });
+    }), tags.length > 12 ? el("button", { className: "plain", textContent: allTags ? "Show fewer" : `All ${tags.length} hashtags`, onclick: () => { allTags = !allTags; draw(); } }) : "");
+    const found = papers.filter(paperFinder(papers));
+    results.replaceChildren(paperFind.trim() ? el("p", { className: "meta", role: "status" }, `${found.length} of ${papers.length} papers match. `,
+      el("button", { className: "plain", textContent: "Show all", onclick: () => find("") })) : "", ...drawList(found));
+  }
+  input.oninput = () => { paperFind = input.value; draw(); };
+  draw();
+  return [el("div", { className: "find" }, input, chips), results];
+}
+
 function renderSection(section, shown, searching, places = [], place = null) {
   // On its own page the heading sits on the artwork; everything else goes on a solid sheet.
   const head = el("div", { className: "section-head" },
@@ -652,17 +696,23 @@ function renderSection(section, shown, searching, places = [], place = null) {
   if (!searching) shown = pickedFrom(section, shown);
   if (!shown.length) node.append(el("p", { className: "empty", textContent: `Nothing here yet. Add your first ${section.one}.` }));
   if (section.id === "workshop" && !searching) node.append(renderWorkshop());
+  const drawList = (items) => groupedList(section, items);
+  node.append(...(section.id === "papers" && !searching && shown.length ? paperSearch(shown, drawList) : drawList(shown)));
+  return el("section", { id: section.id, className: `${section.id} ${section.layout || ""}` }, searching ? null : head, node);
+}
+
+function groupedList(section, shown) {
   const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
-  const groups = new Map();
+  const groups = new Map(), nodes = [];
   for (const item of shown) {
     const key = section.id === "gallery" ? photoMonth(item) : ranked(section) && item.data.star ? STARRED : grouped ? item.data.group || grouped : "";
     groups.set(key, [...(groups.get(key) || []), item]);
   }
   for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => (b[0] === STARRED) - (a[0] === STARRED) || a[0].localeCompare(b[0], undefined, { numeric: true }))) {
     const list = el("div", { className: "items" }, ...items.map((i) => renderItem(section, i)));
-    node.append(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
+    nodes.push(name ? el("div", { className: "topic" }, el("h3", { textContent: name }), list) : list);
   }
-  return el("section", { id: section.id, className: `${section.id} ${section.layout || ""}` }, searching ? null : head, node);
+  return nodes;
 }
 
 // A short fade when another page opens, and a slower one when the site opens or is refreshed. It does not run while typing in the search box or after saving.
@@ -677,7 +727,7 @@ function fadeIn(first = false) {
 
 // Draws the menu and the current page, or results from every page while searching.
 function renderSections() {
-  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = $("search").value.toLowerCase().split(/\s+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
   const searching = words.length > 0;
   const page = searching ? "search" : currentPage();
   const matches = (item) => {
