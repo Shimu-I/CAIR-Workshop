@@ -70,9 +70,9 @@ function emailPanel() {
 
 function backupPanel() {
   const { last, folder } = state.backup;
-  return panel("Backup", `A copy is saved every day in ${folder}. Each of the last 14 days is kept.`, null,
+  return panel("Backup", `A copy is saved every week in ${folder}. The last 8 are kept.`, null,
     el("p", { textContent: last ? `Last backup: ${showDate(last)}.` : "No backup yet. The first one is made within an hour." }),
-    el("p", { className: "meta", textContent: "It is on the same computer, so also copy that folder to a USB drive or private cloud folder sometimes." }));
+    el("p", { className: "meta", textContent: "It is on the same disk as the hub, so also copy that folder to a USB drive or private cloud folder sometimes." }));
 }
 
 function renderCustomize() {

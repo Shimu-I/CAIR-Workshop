@@ -200,12 +200,12 @@ Removing a box keeps what was written in it.
 
 ### Backup and restore
 
-The running hub saves a copy every day in `~/research-hub-backups`, outside this project:
+The running hub saves a copy every week in `research-hub/backups/`. Git ignores this folder, so it is never pushed:
 
-- `hub-<date>.db` is the database for that day. The last 14 days are kept.
+- `hub-<date>.db` is the database for that day. The last 8 weekly copies are kept.
 - `files/` holds the PDFs, photos and background picture.
 
-If the computer was off, the copy is made when it is on again. **Customize** shows the date of the last one. The copies are on the same computer, so also put that folder on a USB drive or in a private cloud folder. Never add it to a public repository.
+If the computer was off, the copy is made when it is on again. **Customize** shows the date of the last one. The copies are on the same disk as the hub, so also put that folder on a USB drive or in a private cloud folder. Never add it to a public repository.
 
 **To restore:**
 
@@ -237,8 +237,8 @@ Browser  (static/: HTML, CSS and plain JavaScript)
 hub.py   (Python standard library web server, 127.0.0.1:8700)
    |
 data/    hub.db (SQLite), pdfs/, photos/      never pushed to GitHub
-   |  once a day
-~/research-hub-backups/
+   |  once a week
+backups/ the last 8 copies                    never pushed to GitHub
 ```
 
 1. `hub.py` serves the page. The page asks for all entries and draws them in the browser.

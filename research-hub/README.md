@@ -45,7 +45,7 @@ anything is saved. Change the categories and their words under **Customize**.
 
 Everything you add is in `data/`: `hub.db` (SQLite), `pdfs/` and `photos/`. Git ignores this folder, so it is never pushed.
 
-The running hub copies everything to `~/research-hub-backups` once a day and keeps the last 14 days. To restore, see the
+The running hub copies everything to `backups/` once a week and keeps the last 8 copies. Git ignores that folder too. To restore, see the
 [main README](../README.md#backup-and-restore). `HUB_BACKUPS` changes the folder.
 
 Gallery photos are saved in `data/photos/` as `2026-12-21_15-45_….jpg`, named by when they were taken.

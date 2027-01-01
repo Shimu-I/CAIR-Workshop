@@ -5,7 +5,7 @@
   python3 hub.py             run it in this window instead, on http://127.0.0.1:8700
   python3 hub.py set-login   change the email or password and sign out every device
   python3 hub.py emails a@x.com b@y.com   choose which emails can sign in
-  python3 hub.py backup      make today's backup now (the running hub does this every day by itself)
+  python3 hub.py backup      make today's backup now (the running hub does this every week by itself)
   python3 hub.py uninstall   stop running in the background (your data stays)
 """
 import getpass
@@ -32,9 +32,10 @@ from sheets import SheetError, read_table
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("HUB_DATA", ROOT / "data"))
 PORT = int(os.environ.get("HUB_PORT", "8700"))
-# The daily copy goes to the home folder, outside the project. A test copy of the hub keeps its own.
-BACKUPS = Path(os.environ.get("HUB_BACKUPS") or (DATA / "backups" if "HUB_DATA" in os.environ else Path.home() / "research-hub-backups"))
-KEEP_BACKUPS = 14
+# Ignored by Git, like data/. A test copy of the hub keeps its own.
+BACKUPS = Path(os.environ.get("HUB_BACKUPS") or (DATA if "HUB_DATA" in os.environ else ROOT) / "backups")
+BACKUP_EVERY = 7  # days
+KEEP_BACKUPS = 8
 PDFS = DATA / "pdfs"
 PHOTOS = DATA / "photos"
 BACKGROUND = DATA / "background.jpg"  # replaces static/hero.webp when present
@@ -164,20 +165,27 @@ def backup_days():
     return sorted(p for p in BACKUPS.glob("hub-????-??-??.db"))
 
 
+def only_me(path, mode):
+    try:
+        path.chmod(mode)
+    except OSError:
+        pass  # Windows drives mounted on Linux have no such permissions
+
+
 def backup():
     """Copy the database to hub-<today>.db, and every PDF and photo that is not in the backup yet."""
     files = BACKUPS / "files"
     BACKUPS.mkdir(parents=True, exist_ok=True)
-    BACKUPS.chmod(0o700)
+    only_me(BACKUPS, 0o700)
     for folder in (PDFS, PHOTOS, PHOTOS / "previews"):
         target = files / folder.relative_to(DATA)
         target.mkdir(parents=True, exist_ok=True)
         for path in folder.iterdir():
             copy = target / path.name
             if path.is_file() and path.suffix != ".part" and not (copy.exists() and copy.stat().st_size == path.stat().st_size):
-                shutil.copy2(path, copy)
+                shutil.copyfile(path, copy)
     if BACKGROUND.is_file():
-        shutil.copy2(BACKGROUND, files / BACKGROUND.name)
+        shutil.copyfile(BACKGROUND, files / BACKGROUND.name)
     # The database comes last and appears only when complete, so a dated file always means a finished backup.
     final = BACKUPS / f"hub-{datetime.now():%Y-%m-%d}.db"
     temp = final.with_suffix(".part")
@@ -190,18 +198,23 @@ def backup():
     finally:
         source.close()
         copy.close()
-    temp.chmod(0o600)
+    only_me(temp, 0o600)
     temp.replace(final)
     for old in backup_days()[:-KEEP_BACKUPS]:
         old.unlink()
     return final
 
 
-def backup_daily():
+def backup_due():
+    days = backup_days()
+    return not days or (datetime.now() - datetime.strptime(days[-1].stem, "hub-%Y-%m-%d")).days >= BACKUP_EVERY
+
+
+def backup_weekly():
     """Runs beside the server. Checks every hour, so a computer that was off catches up."""
     while True:
         try:
-            if not (BACKUPS / f"hub-{datetime.now():%Y-%m-%d}.db").exists():
+            if backup_due():
                 backup()
         except (OSError, sqlite3.Error) as error:
             print(f"Backup failed: {error}", file=sys.stderr, flush=True)
@@ -878,7 +891,7 @@ def main():
     except OSError:
         sys.exit(f"Port {PORT} is in use. The hub may already be running: http://127.0.0.1:{PORT}")
     print(f"Research Hub is running at http://127.0.0.1:{PORT}  (Ctrl+C stops it)", flush=True)
-    threading.Thread(target=backup_daily, daemon=True).start()
+    threading.Thread(target=backup_weekly, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
