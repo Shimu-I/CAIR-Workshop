@@ -237,6 +237,33 @@ def set_emails(*emails):
     print(f"Saved. {len(found)} email address(es) can sign in.")
 
 
+def ask_hidden(prompt):
+    """Like getpass, but shows a * for each character so it is clear that typing works."""
+    try:
+        import termios
+        import tty
+        fd = sys.stdin.fileno()
+        before = termios.tcgetattr(fd)
+    except Exception:  # Windows, or not a real terminal
+        return getpass.getpass(prompt)
+    print(prompt, end="", flush=True)
+    typed = ""
+    try:
+        tty.setcbreak(fd)  # Ctrl+C still works
+        while (char := sys.stdin.read(1)) not in ("\n", "\r", "\x04", ""):
+            if char in ("\x7f", "\b"):
+                if typed:
+                    typed = typed[:-1]
+                    print("\b \b", end="", flush=True)
+            elif char.isprintable():
+                typed += char
+                print("*", end="", flush=True)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+        print()
+    return typed
+
+
 def set_login(ask_emails=True):
     with db() as con:
         saved = get_setting(con, "email")
@@ -251,12 +278,12 @@ def set_login(ask_emails=True):
         except ValueError as error:
             print(error)
     while True:
-        first = getpass.getpass("Choose a password (5 digits or more, hidden while you type): ")
+        first = ask_hidden("Choose a password (5 digits or more): ")
         if len(first) < 5:
             print("Too short. Use at least 5 digits.")
         elif len(set(first)) == 1 or first in "01234567890" or first in "09876543210":
             print("That is one of the first numbers anyone would try. Choose a less obvious one.")
-        elif first != getpass.getpass("Type it again: "):
+        elif first != ask_hidden("Type it again: "):
             print("Those did not match.")
         else:
             break
@@ -711,4 +738,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped. Nothing was saved.")
