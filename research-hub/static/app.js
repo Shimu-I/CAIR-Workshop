@@ -331,7 +331,7 @@ function renderItem(section, item) {
     mark.setAttribute("aria-label", `${mark.textContent}: ${d.title}`);
     links.append(mark);
   }
-  if (ranked(section)) links.append(starButton(item));
+  if (starrable(section)) links.append(starButton(item));
   if (section.id === "professors") links.append(...contactButtons(item));
   links.append(edit);
 
@@ -511,6 +511,8 @@ function renderWorkshop() {
 }
 
 const ranked = (section) => section.id === "universities" || section.id === "groups";
+// Classes and photos keep their order by date, so they have no star.
+const starrable = (section) => !["workshop", "gallery"].includes(section.id);
 function sortItems(section, items) {
   if (section.id === "workshop") return classes().filter((c) => items.includes(c));
   if (section.id === "gallery") return sortPhotos(items);
@@ -653,7 +655,7 @@ function paperFinder(papers) {
   const words = paperFind.toLowerCase().split("#")[0].split(/\s+/).filter(Boolean), known = new Set(papers.flatMap(tagsOf));
   const has = (tags, asked) => (known.has(asked) ? tags.includes(asked) : tags.some((t) => t.includes(asked))); // a half-typed hashtag already finds something
   return (item) => {
-    const { related, ...data } = item.data, text = `${Object.values(data).join(" ")} ${item.pdf || ""}`.toLowerCase();
+    const { related, star, ...data } = item.data, text = `${Object.values(data).join(" ")} ${item.pdf || ""}`.toLowerCase();
     return words.every((w) => text.includes(w)) && askedTags().every((t) => has(tagsOf(item), t));
   };
 }
@@ -705,7 +707,7 @@ function groupedList(section, shown) {
   const grouped = section.fields.some((f) => f.key === "group") && ({ papers: "No topic", workshop: "Other classes" }[section.id] || "Other");
   const groups = new Map(), nodes = [];
   for (const item of shown) {
-    const key = section.id === "gallery" ? photoMonth(item) : ranked(section) && item.data.star ? STARRED : grouped ? item.data.group || grouped : "";
+    const key = section.id === "gallery" ? photoMonth(item) : starrable(section) && item.data.star ? STARRED : grouped ? item.data.group || grouped : "";
     groups.set(key, [...(groups.get(key) || []), item]);
   }
   for (const [name, items] of section.id === "workshop" || section.id === "gallery" ? groups : [...groups].sort((a, b) => (b[0] === STARRED) - (a[0] === STARRED) || a[0].localeCompare(b[0], undefined, { numeric: true }))) {
@@ -731,7 +733,7 @@ function renderSections() {
   const searching = words.length > 0;
   const page = searching ? "search" : currentPage();
   const matches = (item) => {
-    const { related, ...words_in } = item.data;
+    const { related, star, ...words_in } = item.data;
     const text = (Object.values(words_in).join(" ") + " " + (item.pdf || "")).toLowerCase();
     return words.every((w) => text.includes(w));
   };
