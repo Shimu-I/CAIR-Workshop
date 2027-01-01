@@ -110,6 +110,7 @@ function el(tag, props = {}, ...children) {
 }
 
 async function api(method, path, body, headers = {}) {
+  if (window.phoneApi) return phoneApi(method, path, body, headers); // the phone website has no hub behind it
   let response;
   const isFile = body instanceof Blob;
   try {
@@ -318,7 +319,7 @@ function renderItem(section, item) {
   if (section.id === "gallery") return renderPhoto(section, item);
   const d = item.data;
   const links = el("div", { className: "links" });
-  if (item.pdf) links.append(el("a", { href: `/pdf/${item.id}`, target: "_blank", textContent: "PDF", title: item.pdf }));
+  if (item.pdf) links.append(el("a", { href: `/pdf/${item.id}`, target: "_blank", textContent: "PDF", title: item.pdf, onclick: (event) => { if (window.phoneApi) { event.preventDefault(); readPdf(item); } } }));
   for (const f of section.fields) {
     if (f.type === "url" && f.key !== "url" && /^https?:\/\//i.test(d[f.key] || "")) links.append(external(d[f.key], f.label));
   }
@@ -806,13 +807,27 @@ async function shrinkPhoto(file, shape = null, size = 2000) { // shape: width di
   return { blob, canvas };
 }
 
+// On the phone website a photo comes from the private repository, so it has no address of its own.
+function photoInto(image, id, preview = false) {
+  if (window.phoneApi) phonePhoto(image, id, preview);
+  else image.src = `/photo/${id}${preview ? "/preview" : ""}`;
+  return image;
+}
+
+function downloadPhoto(id, name) {
+  return el("a", { className: "button", href: `/photo/${id}`, download: `${name}.jpg`, textContent: "Download", onclick: (event) => {
+    event.stopPropagation(); // a click anywhere else closes the photo
+    if (window.phoneApi) { event.preventDefault(); phoneDownload("photo", id, `${name}.jpg`); }
+  } });
+}
+
 function photoStrip(item) {
   return el("div", { className: "photos" }, ...item.photos.map((id, i) => {
-    const image = el("img", { src: `/photo/${id}`, alt: `Photo ${i + 1} of ${item.data.title}`, loading: "lazy" });
+    const image = photoInto(el("img", { alt: `Photo ${i + 1} of ${item.data.title}`, loading: "lazy" }), id);
     return el("button", { onclick: () => {
       const full = $("viewer").querySelector("img");
-      $("viewer-info").replaceChildren();
-      full.src = image.src;
+      $("viewer-info").replaceChildren(el("span"), downloadPhoto(id, `${item.data.title} ${i + 1}`));
+      photoInto(full, id);
       full.alt = image.alt;
       $("viewer").showModal();
     } }, image);
@@ -827,7 +842,7 @@ function photoField(item) {
     list.replaceChildren();
     for (const id of item?.photos || []) {
       const gone = editing.removed.has(id);
-      list.append(el("div", { className: gone ? "gone" : "" }, el("img", { src: `/photo/${id}`, alt: "Saved photo" }),
+      list.append(el("div", { className: gone ? "gone" : "" }, photoInto(el("img", { alt: "Saved photo" }), id),
         el("button", { type: "button", className: "plain", textContent: gone ? "Keep" : "Remove", onclick: () => {
           editing.removed[gone ? "delete" : "add"](id);
           editing.dirty = true;
@@ -898,7 +913,7 @@ function openEditor(section, item = null) {
   editing = { section, item, settings, dirty: false, photos: [], removed: new Set() };
   $("editor-title").textContent = section === "topics" ? "Paper categories" : section === "notices" ? "Edit notice board" : settings ? "Edit home page" : `${item ? "Edit" : "Add"} ${section.one}`;
   $("fields").replaceChildren(...fields.map((f) => buildField(f, values[f.key])));
-  if (section.id === "gallery" && item.photos[0]) $("fields").prepend(el("img", { className: "editing-photo", src: `/photo/${item.photos[0]}/preview`, alt: "" }));
+  if (section.id === "gallery" && item.photos[0]) $("fields").prepend(photoInto(el("img", { className: "editing-photo", alt: "" }), item.photos[0], true));
   if (section.pdf) {
     $("fields").append(el("div", { className: "field" },
       el("label", { htmlFor: "f-pdf", textContent: item?.pdf ? "Replace PDF" : "PDF" }),
@@ -931,7 +946,7 @@ async function save(event) {
   editorError("");
   try {
     if (settings) {
-      const { items, pages, emails, backup, publish, ...current } = state;
+      const { items, pages, emails, backup, publish, phone, online, ...current } = state;
       await api("PUT", "/api/settings", { ...current, ...data });
     }
     else {

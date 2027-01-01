@@ -16,23 +16,12 @@ It starts with your computer, so you never run it again. Open http://127.0.0.1:8
 Change the emails under **Customize**. To change the password and sign out every device, run `python3 hub.py set-login`.
 On a computer without systemd (macOS), use `python3 hub.py` and keep the window open.
 
-## Open it from anywhere
+## Use it on a phone
 
-Your computer must be on, awake and online, because the site and its data live there.
+A phone website on GitHub Pages opens the same entries, photos and PDFs, also when your computer is off. Everything you add is kept in a
+**private** GitHub repository; the website itself holds only the design. Connect the repository under **Customize > Phone website**.
 
-**A permanent address (recommended).** Install [Tailscale](https://tailscale.com/download), sign in, then run once:
-
-```bash
-sudo tailscale funnel --bg 8700
-```
-
-It prints an `https://….ts.net` address that stays the same and comes back after a restart.
-
-**A quick temporary link.** `bash share.sh` prints a `trycloudflare.com` address that lasts until you close it.
-It uses `cloudflared` if installed, otherwise Docker.
-
-The password can be a simple number of 5 digits or more. To make up for that, the site accepts only 10 wrong tries a day
-from the internet. After that, sign in on the computer itself or wait a day; devices already signed in keep working.
+For a quick temporary link to the hub on this computer, `bash share.sh` prints an address that lasts until you close it.
 
 ## Add papers from Excel
 

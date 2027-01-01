@@ -81,8 +81,24 @@ function publishPanel() {
   return panel("Automatic GitHub update", on ? "On. Changes are sent a few minutes after you save them." : "Off. Nothing is sent to GitHub.",
     el("button", { textContent: on ? "Turn off" : "Turn on", onclick: () => change(() => api("PUT", "/api/publish", { on: !on }), on ? "Automatic update is off." : "Automatic update is on.") }),
     el("p", { textContent: "Sent, and visible to everyone: class progress, and the names, links and basic facts of papers, labs and universities." }),
-    el("p", { textContent: "Stays on this computer: photos, PDFs, notes, thoughts, professors, opportunities, application status, stars, priorities and your emails. Add the tag private to keep a paper or lab out." }),
+    el("p", { textContent: "Never in the public project: photos, PDFs, notes, thoughts, professors, opportunities, application status, stars, priorities and your emails. Add the tag private to keep a paper or lab out." }),
     last ? el("p", { className: "meta", textContent: `Last sent: ${new Date(last * 1000).toLocaleString()}.` }) : null,
+    problem ? el("p", { className: "error", textContent: problem }) : null);
+}
+
+function phonePanel() {
+  if (state.online) return panel("This device", "You stay signed in here for 90 days.",
+    el("button", { textContent: "Forget this device", onclick: () => { forgetDevice(); location.reload(); } }),
+    el("p", { textContent: "This removes the access key from this device. To use a new password, forget the device and sign in again with the key." }));
+  const { repo, on, last, problem } = state.phone;
+  const repoBox = el("input", { id: "phone-repo", value: repo, placeholder: "name/repository", autocomplete: "off" });
+  const keyBox = el("input", { id: "phone-key", type: "password", autocomplete: "off" });
+  return panel("Phone website", on ? "On. The same entries open on your phone, also when this computer is off." : "Off. Connect a private GitHub repository to use the hub on your phone.",
+    on ? el("button", { textContent: "Turn off", onclick: () => change(() => api("DELETE", "/api/phone"), "Phone website is off. What is already on GitHub stays there.") })
+      : el("button", { textContent: "Connect", onclick: () => change(() => api("PUT", "/api/phone", { repo: repoBox.value, key: keyBox.value }), "Connected. Your entries are on GitHub now.") }),
+    el("p", { textContent: "Sent to your private repository, which only you can open: your entries, pages, photos and PDFs. Emails and passwords stay on this computer." }),
+    on ? el("p", { className: "meta", textContent: `Repository: ${repo}.` + (last ? ` Last matched: ${new Date(last * 1000).toLocaleString()}.` : "") })
+      : el("div", {}, el("label", { htmlFor: "phone-repo", textContent: "Private repository" }), repoBox, el("label", { htmlFor: "phone-key", textContent: "GitHub access key" }), keyBox),
     problem ? el("p", { className: "error", textContent: problem }) : null);
 }
 
@@ -118,7 +134,7 @@ function renderCustomize() {
         el("button", { textContent: "Edit home page", onclick: () => openEditor("settings") })),
       panel("Paper categories", "The words that decide which category a new or imported paper gets. Papers you already have stay where they are.",
         el("button", { textContent: "Edit categories", onclick: () => openEditor("topics") })),
-      backgroundPanel(), emailPanel(), backupPanel(), publishPanel(), binPanel));
+      ...(state.online ? [phonePanel()] : [backgroundPanel(), emailPanel(), phonePanel(), backupPanel(), publishPanel()]), binPanel));
 }
 
 // ---------- page editor ----------

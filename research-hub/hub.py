@@ -29,6 +29,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from publish import PUBLIC, PublishError, publish
 from sheets import SheetError, read_table
+from sync import SyncError, exchange, exchange_files
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("HUB_DATA", ROOT / "data"))
@@ -99,7 +100,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
   id INTEGER PRIMARY KEY, section TEXT NOT NULL, data TEXT NOT NULL,
   pdf_file TEXT, pdf_name TEXT,
-  created REAL NOT NULL, updated REAL NOT NULL, deleted REAL);
+  created REAL NOT NULL, updated REAL NOT NULL, deleted REAL, pdf_at REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS gone (file TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS photos (
   id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, file TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -136,12 +138,29 @@ def put_setting(con, key, value):
                 (key, value))
 
 
+PHONE_IDS = 1_000_000
+
+
+def add_item(con, section, data, now):
+    """Entries made on the phone are numbered from a million, so both never give out the same number."""
+    last = con.execute("SELECT max(id) FROM items WHERE id<?", (PHONE_IDS,)).fetchone()[0] or 0
+    return con.execute("INSERT INTO items (id,section,data,created,updated) VALUES (?,?,?,?,?)",
+                       (last + 1, section, json.dumps(data), now, now)).lastrowid
+
+
+def add_photo(con, item_id, file, now):
+    last = con.execute("SELECT max(id) FROM photos WHERE id<?", (PHONE_IDS,)).fetchone()[0] or 0
+    return con.execute("INSERT INTO photos (id,item_id,file,created) VALUES (?,?,?,?)", (last + 1, item_id, file, now)).lastrowid
+
+
 def init_db():
     PDFS.mkdir(parents=True, exist_ok=True)
     PHOTOS.mkdir(exist_ok=True)
     (PHOTOS / "previews").mkdir(exist_ok=True)
     with db() as con:
         con.executescript(SCHEMA)
+        if "pdf_at" not in [c["name"] for c in con.execute("PRAGMA table_info(items)")]:  # a database from before the phone website
+            con.execute("ALTER TABLE items ADD COLUMN pdf_at REAL NOT NULL DEFAULT 0")
         now = time.time()
         for section, items in json.loads((ROOT / "seed.json").read_text("utf-8")).items():
             # Each section loads its starter content once. "seeded" marks databases from before the workshop section.
@@ -159,8 +178,8 @@ def init_db():
                 if pdf.is_file():
                     stored = f"seed-{secrets.token_hex(8)}.pdf"
                     shutil.copyfile(pdf, PDFS / stored)
-                con.execute("INSERT INTO items (section,data,pdf_file,pdf_name,created,updated) VALUES (?,?,?,?,?,?)",
-                            (section, json.dumps(item), stored, pdf.name if stored else None, now, now))
+                item_id = add_item(con, section, item, now)
+                con.execute("UPDATE items SET pdf_file=?, pdf_name=? WHERE id=?", (stored, pdf.name if stored else None, item_id))
 
 
 # ---------- backup ----------
@@ -199,6 +218,7 @@ def backup():
         source.backup(copy)
         with copy:
             copy.execute("DELETE FROM sessions")  # devices sign in again after a restore
+            copy.execute("DELETE FROM settings WHERE key='phone_key'")
     finally:
         source.close()
         copy.close()
@@ -281,6 +301,106 @@ def publish_loop():
             print(f"GitHub update failed: {error}", file=sys.stderr, flush=True)
         publish_now.wait(PUBLISH_CHECK)
         publish_now.clear()
+
+
+# ---------- phone website ----------
+
+sync_now = threading.Event()
+sync_lock = threading.Lock()
+SYNC_CHECK = int(os.environ.get("HUB_SYNC_CHECK", "60"))  # seconds between looks for changes made on the phone
+
+
+def read_site(con):
+    """The texts and pages from Customize, which are shared as one piece."""
+    return {"updated": float(get_setting(con, "site_updated", "0")), "pages": json.loads(get_setting(con, "pages", "null")),
+            "settings": {key: get_setting(con, key, default) for key, default in SETTINGS.items()}}
+
+
+def write_site(con, site):
+    values = site["settings"]
+    if not all(isinstance(values[key], str) for key in SETTINGS):
+        raise SyncError("The settings on GitHub can't be read.")
+    for key in SETTINGS:
+        put_setting(con, key, values[key])
+    if site["pages"] is not None:
+        put_setting(con, "pages", json.dumps(clean_pages(site["pages"])))
+    put_setting(con, "site_updated", str(float(site["updated"])))
+
+
+def site_changed(con):
+    put_setting(con, "site_updated", str(time.time()))
+
+
+def sync_once():
+    """Returns (received, sent), or None when no phone website is connected."""
+    with sync_lock:
+        with db() as con:
+            repo, key = get_setting(con, "phone_repo"), get_setting(con, "phone_key")
+        if not key:
+            return None
+        try:
+            result, problem = exchange(db, repo, key, clean_fields, read_site, write_site, lambda *file: stored_file(*file).unlink(missing_ok=True)), ""
+        except (SyncError, HttpError) as error:
+            result, problem = None, str(error)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            result, problem = None, "The file hub.json on GitHub can't be read."
+        with db() as con:
+            put_setting(con, "phone_problem", problem)
+            if result is not None:
+                put_setting(con, "phone_last", str(time.time()))
+        if problem:
+            raise SyncError(problem)
+        return result
+
+
+def stored_file(folder, name):
+    return {"pdfs": PDFS, "photos": PHOTOS, "previews": PHOTOS / "previews"}[folder] / name
+
+
+def sync_files():
+    with db() as con:
+        repo, key = get_setting(con, "phone_repo"), get_setting(con, "phone_key")
+        photos = [r["file"] for r in con.execute("SELECT file FROM photos ORDER BY id DESC")]
+        wanted = [("previews", f) for f in photos] + [("photos", f) for f in photos]
+        wanted += [("pdfs", r["pdf_file"]) for r in con.execute("SELECT pdf_file FROM items WHERE pdf_file IS NOT NULL")]
+    if not key or not wanted:
+        return
+    try:
+        large = exchange_files(repo, key, wanted, stored_file)
+        problem = f"Too large for the phone website, so only on this computer: {len(large)} file(s) over 40 MB." if large else ""
+    except SyncError as error:
+        problem = str(error)
+    if problem:
+        with db() as con:
+            put_setting(con, "phone_problem", problem)
+
+
+def sync_loop():
+    while True:
+        try:
+            if sync_once() is not None:
+                sync_files()
+        except SyncError:
+            pass  # shown on the Customize page
+        except Exception as error:  # never stop the loop
+            print(f"Phone website: {error}", file=sys.stderr, flush=True)
+        if sync_now.wait(SYNC_CHECK):
+            time.sleep(min(3, SYNC_CHECK))  # several quick changes go together
+        sync_now.clear()
+
+
+def suggested_repo():
+    """research-hub-data under the same GitHub name as this project."""
+    try:
+        owner = re.search(r"github\.com[:/]([\w-]+)/", (REPO / ".git/config").read_text("utf-8")) if REPO else None
+    except OSError:
+        owner = None
+    return f"{owner[1]}/research-hub-data" if owner else ""
+
+
+def phone_status(con):
+    return {"repo": get_setting(con, "phone_repo") or suggested_repo(), "on": bool(get_setting(con, "phone_key")),
+            "last": float(get_setting(con, "phone_last", "0")), "problem": get_setting(con, "phone_problem")}
 
 
 def public_item(con, row):
@@ -603,7 +723,10 @@ class Handler(BaseHTTPRequestHandler):
             for method, pattern, action in ROUTES:
                 match = re.fullmatch(pattern, path)
                 if method == self.command and match:
-                    return action(self, *map(int, match.groups()))
+                    action(self, *map(int, match.groups()))
+                    if method != "GET":
+                        sync_now.set()
+                    return None
             raise HttpError(404, "Not found.")
         except HttpError as error:
             self.close_connection = True  # the request body may be unread
@@ -653,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY id").fetchall()
             self.reply(200, {**{key: get_setting(con, key, default) for key, default in SETTINGS.items()},
                              "pages": json.loads(get_setting(con, "pages", "null")),
-                             "own_background": BACKGROUND.is_file(), "backup": backup_status(), "publish": publish_status(con),
+                             "own_background": BACKGROUND.is_file(), "backup": backup_status(), "publish": publish_status(con), "phone": phone_status(con),
                              "emails": get_setting(con, "email").split(),
                              "items": [public_item(con, r) for r in rows]})
 
@@ -665,6 +788,7 @@ class Handler(BaseHTTPRequestHandler):
         with db() as con:
             for key, value in values.items():
                 put_setting(con, key, value.strip())
+            site_changed(con)
         self.reply(200, {"ok": True})
 
     def save_publish(self):
@@ -675,6 +799,35 @@ class Handler(BaseHTTPRequestHandler):
             put_setting(con, "publish", "on" if on else "")
             put_setting(con, "publish_problem", "")
         publish_now.set()
+        self.reply(200, {"ok": True})
+
+    def save_phone(self):
+        """Connects the private repository. The first exchange runs now, so a wrong name or key shows at once."""
+        body = self.read_json()
+        repo, key = str(body.get("repo", "")).strip(), str(body.get("key", "")).strip()
+        repo = re.sub(r"^https://github\.com/|(\.git)?/*$", "", repo)
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not re.fullmatch(r"[\w-]{10,300}", key):
+            raise HttpError(400, "Enter the repository as name/repository, and paste the whole access key.")
+        with sync_lock, db() as con:
+            before = {k: get_setting(con, k) for k in ("phone_repo", "phone_key", "phone_problem")}
+            put_setting(con, "phone_repo", repo)
+            put_setting(con, "phone_key", key)
+            if not get_setting(con, "site_updated"):
+                site_changed(con)  # the first time, this computer's pages are the ones to keep
+        try:
+            received, sent = sync_once()
+        except SyncError as error:
+            with db() as con:
+                for k, value in before.items():
+                    put_setting(con, k, value)
+            raise HttpError(400, str(error))
+        self.reply(200, {"received": received, "sent": sent})
+
+    def forget_phone(self):
+        with sync_lock, db() as con:
+            put_setting(con, "phone_key", "")
+            put_setting(con, "phone_problem", "")
+        self.close_connection = True
         self.reply(200, {"ok": True})
 
     def save_emails(self):
@@ -691,6 +844,7 @@ class Handler(BaseHTTPRequestHandler):
         pages = clean_pages(self.read_json().get("pages"))
         with db() as con:
             put_setting(con, "pages", json.dumps(pages))
+            site_changed(con)
         self.reply(200, {"ok": True})
 
     def list_deleted(self):
@@ -714,8 +868,7 @@ class Handler(BaseHTTPRequestHandler):
             pages = json.loads(get_setting(con, "pages", "[]"))
             if body.get("section") not in BUILT_IN | {p["id"] for p in pages}:
                 raise HttpError(400, "That page no longer exists.")
-            item_id = con.execute("INSERT INTO items (section,data,created,updated) VALUES (?,?,?,?)",
-                                  (body["section"], json.dumps(data), now, now)).lastrowid
+            item_id = add_item(con, body["section"], data, now)
             item = public_item(con, find_item(con, item_id))
         self.reply(201, item)
 
@@ -732,7 +885,7 @@ class Handler(BaseHTTPRequestHandler):
     def set_deleted(self, item_id, when):
         with db() as con:
             find_item(con, item_id, include_deleted=True)
-            con.execute("UPDATE items SET deleted=? WHERE id=?", (when, item_id))
+            con.execute("UPDATE items SET deleted=?, updated=? WHERE id=?", (when, time.time(), item_id))
         self.close_connection = True
         self.reply(200, {"ok": True})
 
@@ -770,8 +923,8 @@ class Handler(BaseHTTPRequestHandler):
         stored = f"{item_id}-{secrets.token_hex(8)}.pdf"
         self.receive_file(PDFS / stored, MAX_PDF, lambda start: b"%PDF-" in start, "a PDF")
         with db() as con:
-            con.execute("UPDATE items SET pdf_file=?, pdf_name=?, updated=? WHERE id=?",
-                        (stored, name or "paper.pdf", time.time(), item_id))
+            con.execute("UPDATE items SET pdf_file=?, pdf_name=?, updated=?, pdf_at=? WHERE id=?",
+                        (stored, name or "paper.pdf", time.time(), time.time(), item_id))
         if old:
             (PDFS / old).unlink(missing_ok=True)
         self.reply(200, {"ok": True})
@@ -779,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
     def remove_pdf(self, item_id):
         with db() as con:
             old = find_item(con, item_id)["pdf_file"]
-            con.execute("UPDATE items SET pdf_file=NULL, pdf_name=NULL, updated=? WHERE id=?", (time.time(), item_id))
+            con.execute("UPDATE items SET pdf_file=NULL, pdf_name=NULL, updated=?, pdf_at=? WHERE id=?", (time.time(), time.time(), item_id))
         if old:
             (PDFS / old).unlink(missing_ok=True)
         self.close_connection = True
@@ -792,8 +945,7 @@ class Handler(BaseHTTPRequestHandler):
         # The page converts every photo to JPEG before sending it.
         self.receive_file(PHOTOS / stored, MAX_PHOTO, lambda start: start.startswith(b"\xff\xd8\xff"), "a JPEG photo")
         with db() as con:
-            photo_id = con.execute("INSERT INTO photos (item_id,file,created) VALUES (?,?,?)",
-                                   (item_id, stored, time.time())).lastrowid
+            photo_id = add_photo(con, item_id, stored, time.time())
         self.reply(201, {"id": photo_id})
 
     def read_sheet(self):
@@ -810,8 +962,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "Choose at least one paper.")
         entries, now = [clean_fields(item) for item in items], time.time()
         with db() as con:  # all of them or none
-            ids = [con.execute("INSERT INTO items (section,data,created,updated) VALUES ('papers',?,?,?)",
-                               (json.dumps(data), now, now)).lastrowid for data in entries]
+            ids = [add_item(con, "papers", data, now) for data in entries]
         self.reply(201, {"ids": ids})
 
     def add_to_gallery(self):
@@ -824,9 +975,8 @@ class Handler(BaseHTTPRequestHandler):
         self.receive_file(PHOTOS / stored, MAX_PHOTO, lambda start: start.startswith(b"\xff\xd8\xff"), "a JPEG photo")
         now, data = time.time(), {"date": f"{taken:%Y-%m-%d}", "time": f"{taken:%H:%M}"}
         with db() as con:
-            item_id = con.execute("INSERT INTO items (section,data,created,updated) VALUES ('gallery',?,?,?)",
-                                  (json.dumps(data), now, now)).lastrowid
-            photo_id = con.execute("INSERT INTO photos (item_id,file,created) VALUES (?,?,?)", (item_id, stored, now)).lastrowid
+            item_id = add_item(con, "gallery", data, now)
+            photo_id = add_photo(con, item_id, stored, now)
         self.reply(201, {"id": item_id, "photo": photo_id})
 
     def save_preview(self, photo_id):
@@ -846,6 +996,7 @@ class Handler(BaseHTTPRequestHandler):
         with db() as con:
             row = self.find_photo(con, photo_id)
             con.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+            con.execute("INSERT OR IGNORE INTO gone VALUES (?)", (row["file"],))  # so the phone website drops it too
         (PHOTOS / row["file"]).unlink(missing_ok=True)
         preview_path(PHOTOS / row["file"]).unlink(missing_ok=True)
         self.close_connection = True
@@ -884,6 +1035,8 @@ ROUTES = [
     ("GET", r"/api/deleted", Handler.list_deleted),
     ("PUT", r"/api/emails", Handler.save_emails),
     ("PUT", r"/api/publish", Handler.save_publish),
+    ("PUT", r"/api/phone", Handler.save_phone),
+    ("DELETE", r"/api/phone", Handler.forget_phone),
     ("PUT", r"/api/pages", Handler.save_pages),
     ("PUT", r"/api/background", Handler.save_background),
     ("DELETE", r"/api/background", Handler.reset_background),
@@ -957,6 +1110,7 @@ def main():
         sys.exit(f"Port {PORT} is in use. The hub may already be running: http://127.0.0.1:{PORT}")
     print(f"Research Hub is running at http://127.0.0.1:{PORT}  (Ctrl+C stops it)", flush=True)
     threading.Thread(target=backup_weekly, daemon=True).start()
+    threading.Thread(target=sync_loop, daemon=True).start()
     if can_publish():
         threading.Thread(target=publish_loop, daemon=True).start()
     try:

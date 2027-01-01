@@ -1,0 +1,24 @@
+# Puts the phone website on GitHub Pages. It holds the design only; entries are in a private repository.
+name: Phone website
+on:
+  push:
+    branches: [master]
+    paths: ["research-hub/static/**", "research-hub/phone_site.py", ".github/workflows/phone.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: phone-website
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 research-hub/phone_site.py _site "${{ github.repository_owner }}/research-hub-data"
+      - uses: actions/upload-pages-artifact@v5
+      - id: publish
+        uses: actions/deploy-pages@v5
